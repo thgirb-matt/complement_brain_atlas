@@ -1,0 +1,32 @@
+# Basic Download script can be seen here. 
+
+#!/bin/bash
+#SBATCH -o 202210d.o        # Job output file, change this to your name
+#SBATCH -e 202210d.e        # Job error file, change this to your name
+#SBATCH -J 202210d          # Job name - change this to what makes sense!
+#SBATCH -p compute
+#SBATCH --ntasks=160             # number of parallel processes (tasks)
+#SBATCH --ntasks-per-node=40    # tasks to run per node
+#SBATCH --exclusive             # exclusive node access
+#SBATCH --account=accountno.       # This is my job account
+#SBATCH --mail-type=all
+#SBATCH --mail-user=brightm1@cardiff.ac.uk
+
+
+#Load needed modules
+module purge
+module load sra-tools/3.0.10
+module load FastQC/0.12.1
+
+
+#Get to needed directory
+cd /scratch/c.c23122043/complement_brain_atlas/outputdir
+
+#download all the fastq files from Accession list and zip them
+for SRR in $(cat Accession_List.txt) #This is a list of SRR names that list all the samples I wish to download. I place it in the directory I want the files to be. 
+do
+fasterq-dump --include-technical -S -O /scratch/c.c23122043/complement_brain_atlas/outputdir $SRR
+name=$SRR\*fastq
+gzip $name
+done
+
