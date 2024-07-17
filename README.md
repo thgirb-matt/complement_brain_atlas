@@ -6,7 +6,7 @@ Here I plan to keep track of code I have run on the datasets I have chosen, I wi
 My initial work is on a complement centred analysis of the Frontal Cortex using publicly available snRNA-seq datasets. I have found these through the GEO database and downloaded them using the SRA tool-kit. 
 
 Cureently chosen datasets include:
-GSE254205 - 7 samples
+GSE254205 - 8 samples
 GSE243292 - 2 samples
 GSE205642 - 2 samples
 GSE174367 - 8 samples
