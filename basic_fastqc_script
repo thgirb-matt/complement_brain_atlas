@@ -1,0 +1,24 @@
+# Basic fastqc scripts here 
+
+#!/bin/bash
+#SBATCH -o 243292qc.o        # Job output file, change this to your name
+#SBATCH -e 243292qc.e        # Job error file, change this to your name
+#SBATCH -J 243292qc          # Job name - change this to what makes sense!
+#SBATCH -p compute
+#SBATCH --ntasks=160             # number of parallel processes (tasks)
+#SBATCH --ntasks-per-node=40    # tasks to run per node
+#SBATCH --exclusive             # exclusive node access
+#SBATCH --account=scw2183       # This is my job account
+#SBATCH --mail-type=all
+#SBATCH --mail-user=brightm1@cardiff.ac.uk
+
+#get to directory
+cd /scratch/c.c23122043/complement_brain_atlas/GSE243292
+
+#load modules
+module load FastQC/0.12.1
+
+for filename in *.fastq.gz
+do
+        fastqc -o /scratch/c.c23122043/complement_brain_atlas/GSE243292/fastqcouts $filename
+done
