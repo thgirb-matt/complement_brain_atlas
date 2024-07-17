@@ -1,0 +1,85 @@
+# This is the loop that I wrote to pre-process the samples in R before integration and analysis. 
+
+#Load all the needed libraries
+library(dplyr)
+library(patchwork)
+library(Seurat)
+library(ggplot2)
+library(sctransform)
+library(DoubletFinder)
+library(SoupX)
+library(Matrix)
+
+#Define the formula for predicting multiplet rate. This is determined by using a linear model on the doublet rate data found here: https://kb.10xgenomics.com/hc/en-us/articles/360059124751-Why-is-the-multiplet-rate-different-for-the-Next-GEM-Single-Cell-3-LT-v3-1-assay-compared-to-other-single-cell-applications
+formula <- function(cells){
+  rate <- 7.794e-06*cells-6.667e-04
+  print(rate)
+}
+
+#Make the names vector containing all the samples for a given dataset
+names <- c("samp11", "samp12", "samp13", "samp14")
+
+#Run the loop. Make sure to edit inputs and project to the correct GSE dataset 
+
+for (i in 1:length(names)) {
+  
+  input1 <- paste0("/scratch/c.c23122043/complement_brain_atlas/GSE_code/",names[i],"/outs/raw_feature_bc_matrix")
+  input2 <- paste0("/scratch/c.c23122043/complement_brain_atlas/GSE_code/",names[i],"/outs/filtered_feature_bc_matrix")
+  project <- paste0("GSE_code_",names[i])
+  output <- paste0("/scratch/c.c23122043/processed_objects/",project,".Rds")
+
+#Start by running SoupX  
+#Load in the raw and filtered count matrices
+tod <- Read10X(data.dir = input1)
+toc <- Read10X(data.dir = input2)
+sc <- SoupChannel(tod, toc)
+#Generate the needed metadata for the rest of the SoupX to work 
+toc <- CreateSeuratObject(counts = toc)
+toc <- SCTransform(toc)
+toc <- RunPCA(toc)
+toc <- RunUMAP(toc, dims = 1:30, verbose = FALSE)
+toc <- FindNeighbors(toc, dims = 1:30)
+toc <- FindClusters(toc)
+sc <- setClusters(sc, setNames(toc@meta.data$seurat_clusters, rownames(toc@meta.data)))
+sc <- setDR(sc, toc@reductions$umap@cell.embeddings[colnames(sc$toc), c("umap_1", "umap_2")])
+#Now use SoupX to predict the contamination fraction and adjust the counts to remove the contamination
+sc <- autoEstCont(sc)
+out <- adjustCounts(sc)
+
+#Run the out object straight into the normal processing pipeline
+#Start with the basic QC sub-setting
+sample <- CreateSeuratObject(counts = out, project = project, min.cells=1, min.features = 200) #Immediately remove genes with fewer than 200 genes detected and genes found in none of the cells
+sample[["percent.mt"]] <- PercentageFeatureSet(sample, pattern = "MT-")  #Find the mitochondrial gene contamination, higher indicates stressed, dying cells and poor technique at cell collection. 
+percentile_2 <- quantile(sample@meta.data[["nFeature_RNA"]], probs = 0.02, na.rm = TRUE) 
+percentile_98 <- quantile(sample@meta.data[["nFeature_RNA"]], probs = 0.98, na.rm = TRUE)
+sample <- subset(sample, subset = nFeature_RNA<percentile_98 & nFeature_RNA>percentile_2 & percent.mt<5) #Filter to keep only those cells within the 2nd to 98th percentile of reads and remove cells with more than 5% mitochondrial DNA contamination. 
+
+#I want to generate the metadata in a different object and transfer it to the intial object. This allows me to have all the metadata with none of the functions fun on the sample, just preference and is cleaner as some QCs require functions to have been run, like DoubletFinder and SoupX 
+#Now run DoubletFinder
+sample_dbl <- SCTransform(sample,assay = 'RNA', new.assay.name = 'SCT',
+    vars.to.regress = c("percent.mt"), variable.features.n = 3000)
+sample_dbl <- RunPCA(sample_dbl)
+sample_dbl <- RunUMAP(sample_dbl, dims = 1:30, verbose = FALSE)
+sweep.res.list_sample_dbl <- paramSweep(sample_dbl, PCs = 1:30, sct = T)  #This line takes ages to run and is the rate limiting step of the whole code. 
+sweep.stats_sample_dbl <- summarizeSweep(sweep.res.list_sample_dbl, GT = FALSE)
+sweep.stats_sample_dbl$pN <- as.numeric(as.character(sweep.stats_sample_dbl$pN)) #This is a weird workaround to the fact that the data is a factor for some reason and you cannot convert directly from factors to numeric, so I go through characters first. 
+sweep.stats_sample_dbl$pK <- as.numeric(as.character(sweep.stats_sample_dbl$pK))
+rowmax <- which.max(sweep.stats_sample_dbl$BCreal)  #These three lines automatically pull out the highest pK value and its corresponding pN value. 
+pK <- sweep.stats_sample_dbl[rowmax,2]
+pN <- sweep.stats_sample_dbl[rowmax,1]
+sample_dbl <- FindNeighbors(sample_dbl, dims = 1:30)
+sample_dbl <- FindClusters(sample_dbl)
+sample_dblannotations <- sample_dbl@meta.data$seurat_clusters
+sample_dblhomotypic.prop <- modelHomotypic(sample_dblannotations) 
+sample_dblnExp_poi <- round(formula(dim(sample)[[2]])*nrow(sample_dbl@meta.data)) #This line is a bit annoying. The formula I defined above works well in the range that the data was drawn from but does not for larger datasets with more recovered cells. When there are more cells, you could divide by number of runs to estimate the doublet rate. 
+sample_dblnExp_poi.adj <- round(sample_dblnExp_poi*(1-sample_dblhomotypic.prop)) #This line is not actually used and could be removed, it is only used in cases when you want to run doublet finder more than once or which to play around with the Poisson distribution used. 
+sample_dbl <- doubletFinder(sample_dbl, PCs = 1:18, pN = pN, pK = pK, nExp = sample_dblnExp_poi, reuse.pANN = FALSE, sct = T)
+colnames(sample_dbl@meta.data)[10] <- "Singlet_Doublet"
+
+#Transfer the Doublet finder results to the original sample object and subset again
+sample$doublet <- sample_dbl@meta.data[10]
+sample <- subset(sample, subset= doublet == "Singlet") #Final subset to keep only the singlets. 
+
+#Save the final preprocessed object
+SaveSeuratRds(sample, file = output)
+}
