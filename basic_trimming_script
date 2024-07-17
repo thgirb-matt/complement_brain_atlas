@@ -1,0 +1,28 @@
+# Rough trimming code
+
+#!/bin/bash
+#SBATCH -o trim.o        # Job output file, change this to your name
+#SBATCH -e trim.e        # Job error file, change this to your name
+#SBATCH -J trim          # Job name - change this to what makes sense!
+#SBATCH -p compute
+#SBATCH --ntasks=160            # number of parallel processes (tasks)
+#SBATCH --ntasks-per-node=40    # tasks to run per node
+#SBATCH --exclusive             # exclusive node access
+#SBATCH --account=scw2183       # This is my job account
+#SBATCH --mail-type=all
+#SBATCH --mail-user=brightm1@cardiff.ac.uk
+
+#Get to working directory
+cd /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_trim
+
+#Load modules
+module purge
+module load trimgalore/0.6.4
+module load FastQC/0.12.1
+
+for sample in $(cat sample_names.txt)
+do
+        S1=$sample\_2.fastq.gz  #Most data was paired data and so had two runs that needed to be trimmed together, using the sample name I can define the two files that need to be trimmed together as so. 
+        S2=$sample\_3.fastq.gz
+        trim_galore -o /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_trim/trim --fastqc_args "--outdir /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_trim/trimqcouts" --paired $S1 $S2  
+done
