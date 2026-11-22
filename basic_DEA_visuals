@@ -1,0 +1,72 @@
+library(readr)
+
+data <- read_csv("filepath")
+
+comp.gene <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB", "CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9","C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "CALR", "CD93", "C1QBP", "C3AR1", "C5AR1", "C5AR2", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2") #For Matt
+
+library(tidyverse)
+comp.comp <- comp.gene[1:25]
+comp.rec.reg <- comp.gene[26:63]
+data$celltype <- factor(data$celltype)
+data$gene <- factor(data$gene, levels = comp.gene)
+
+
+library(ggrepel)
+data$sigdiff <- "NO"
+data$sigdiff[data$avg_log2FC>0.136 & data$p_val_adj<0.05] <- "UP" #This is only a 10% increase or decrease in expression threshold here. 
+data$sigdiff[data$avg_log2FC< -0.136 & data$p_val_adj<0.05] <- "DOWN"
+data$sigdiff <- as.factor(data$sigdiff)
+
+
+#Volcano Plot of data
+ggplot(data = data, mapping = aes(x = avg_log2FC, y = -log10(p_val_adj))) + geom_point( mapping = aes(colour = sigdiff)) + 
+  scale_color_manual(values=c("blue", "black", "red")) + 
+  scale_x_continuous(breaks = seq(-1.5,2, 0.5))+
+  geom_hline(yintercept = c(0,2), col = c("black","red")) + 
+  geom_vline(xintercept = c(-0.1375,0, 0.1375), col = c("red","black", "red")) +  
+  geom_label_repel(mapping = aes(label = gene, colour = sigdiff), max.overlaps = Inf, min.segment.length = 0)+ 
+  theme_classic() + 
+  labs(x = "Average log2FC", y = "-log10(padj)")+
+  theme(axis.title = element_text(size = 14), legend.position = "none", axis.text = element_text(size = 12, face = "bold"), 
+        plot.title = element_text(size = 16, face = "bold", hjust = 0.5)) +
+  ggtitle("Differentially expressed complement genes in 80+ year old vs 17-40 yr old individuals")
+
+
+
+#Heatmap of data
+data$label <- case_when(data$p_val_adj<0.05 & data$p_val_adj>0.01 & data$sigdiff!= "NO" ~ "*", 
+                        data$p_val_adj<0.01 & data$p_val_adj>0.001& data$sigdiff!= "NO" ~ "**",
+                        data$p_val_adj<0.001 & data$p_val_adj>0.0001 & data$sigdiff!= "NO"~ "***",
+                        data$p_val_adj<0.0001& data$sigdiff!= "NO" ~ "****")
+data$label <- factor(data$label)
+
+ggplot(data = data[data$gene %in% comp.comp,], 
+       mapping = aes(x = gene, y = celltype, fill = avg_log2FC))+
+  geom_tile() + 
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red")+
+  geom_text(mapping = aes(label = label))+
+  theme_classic() +
+  labs(fill = "Average\nlog2FC")+
+  theme(axis.text.x = element_text(angle = 90, 
+                                   face = "bold", 
+                                   size = 12, 
+                                   hjust = 1, 
+                                   colour = "black", 
+                                   vjust = 0.5),
+        axis.text.y = element_text(face = "bold",
+                                    size = 12,
+                                    colour = "black"),
+        axis.title = element_blank(),
+        legend.title = element_text(face = "bold", hjust = 0.5)) 
+
+
+
+
+
+
+
+
+
+
+
+            
