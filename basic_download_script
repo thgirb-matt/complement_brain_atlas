@@ -10,7 +10,7 @@
 #SBATCH --exclusive             # exclusive node access
 #SBATCH --account=accountno.       # This is my job account
 #SBATCH --mail-type=all
-#SBATCH --mail-user=brightm1@cardiff.ac.uk
+#SBATCH --mail-user=email@address
 
 
 #Load needed modules
@@ -20,12 +20,12 @@ module load FastQC/0.12.1
 
 
 #Get to needed directory
-cd /scratch/c.c23122043/complement_brain_atlas/outputdir
+cd /filepath/outputdir
 
 #download all the fastq files from Accession list and zip them
 for SRR in $(cat Accession_List.txt) #This is a list of SRR names that list all the samples I wish to download. I place it in the directory I want the files to be. 
 do
-fasterq-dump --include-technical -S -O /scratch/c.c23122043/complement_brain_atlas/outputdir $SRR
+fasterq-dump --include-technical -S -O /filepath/outputdir $SRR
 name=$SRR\*fastq
 gzip $name
 done
