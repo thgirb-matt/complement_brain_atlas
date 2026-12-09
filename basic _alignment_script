@@ -6,39 +6,39 @@
 #SBATCH -e align.e        # Job error file, change this to your name
 #SBATCH -J align          # Job name - change this to what makes sense!
 #SBATCH -p compute
-#SBATCH -t 3-00:00:00           # sets max number of days the programme can run. 10 days only valid for c_highmem_dri and c_vhighmem_dri, otherwise max 3 days
+#SBATCH -t 3-00:00:00           # sets max number of days the programme can run, here it is set to 3 days
 #SBATCH --ntasks=120            # number of parallel processes (tasks)
 #SBATCH --ntasks-per-node=40    # tasks to run per node
 #SBATCH --exclusive             # exclusive node access
-#SBATCH --account=scw2183       # This is my job account
+#SBATCH --account=scwXXXX       # This is my job account
 #SBATCH --mail-type=all
-#SBATCH --mail-user=brightm1@cardiff.ac.uk
+#SBATCH --mail-user=email@address
 
 #load in needed modules
 module purge
 module load cellranger/6.1.1
 
 #Change directory to output destination
-cd /scratch/c.c23122043/complement_brain_atlas/data_dir
+cd /filepath/data_dir
 
-cellranger count --id=SampleA --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleA --no-bam --nosecondary --include-introns
+cellranger count --id=SampleA --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleA --no-bam --nosecondary --include-introns
 
-cellranger count --id=SampleB --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleB --no-bam --nosecondary --include-introns
+cellranger count --id=SampleB --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleB --no-bam --nosecondary --include-introns
 
-cellranger count --id=SampleC --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleC --no-bam --nosecondary --include-introns
+cellranger count --id=SampleC --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleC --no-bam --nosecondary --include-introns
 
-cellranger count --id=SampleD --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleD --no-bam --nosecondary --include-introns
+cellranger count --id=SampleD --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleD --no-bam --nosecondary --include-introns
 
-cellranger count --id=SampleE --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleE --no-bam --nosecondary --include-introns
+cellranger count --id=SampleE --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleE --no-bam --nosecondary --include-introns
 
-cellranger count --id=SampleF --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=SampleF --no-bam --nosecondary --include-introns
+cellranger count --id=SampleF --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=SampleF --no-bam --nosecondary --include-introns
 
 # Alternatively, you can loop it easily. 
 
 for sample in $(cat sample_names.txt)
 do 
-cellranger count --id=$sample --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/data_dir --project=GSE_code --sample=$sample --no-bam --nosecondary --include-introns
+cellranger count --id=$sample --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/data_dir --project=GSE_code --sample=$sample --no-bam --nosecondary --include-introns
 
 # For GSE261983 the fastq files were generated from a multiomics platform and thus ran with different chemistry. This chemistry could not be auto detected by cellranger and needs to be defined in the code like so.
 
-cellranger count --id=samp3 --transcriptome=/scratch/c.c23122043/complement_brain_atlas/refdata-gex-GRCh38-2024-A --fastqs=/scratch/c.c23122043/complement_brain_atlas/GSE261983 --project=GSE261983 --sample=samp3 --no-bam --nosecondary --include-introns --chemistry=ARC-v1
+cellranger count --id=samp3 --transcriptome=/filepath/refdata-gex-GRCh38-2024-A --fastqs=/filepath/GSE261983 --project=GSE261983 --sample=samp3 --no-bam --nosecondary --include-introns --chemistry=ARC-v1
