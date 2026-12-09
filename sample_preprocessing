@@ -23,10 +23,10 @@ names <- c("samp11", "samp12", "samp13", "samp14")
 
 for (i in 1:length(names)) {
   
-  input1 <- paste0("/scratch/c.c23122043/complement_brain_atlas/GSE_code/",names[i],"/outs/raw_feature_bc_matrix")
-  input2 <- paste0("/scratch/c.c23122043/complement_brain_atlas/GSE_code/",names[i],"/outs/filtered_feature_bc_matrix")
+  input1 <- paste0("/filepath/GSE_code/",names[i],"/outs/raw_feature_bc_matrix")
+  input2 <- paste0("/filepath/GSE_code/",names[i],"/outs/filtered_feature_bc_matrix")
   project <- paste0("GSE_code_",names[i])
-  output <- paste0("/scratch/c.c23122043/processed_objects/",project,".Rds")
+  output <- paste0("/filepath/processed_objects/",project,".Rds")
 
 #Start by running SoupX  
 #Load in the raw and filtered count matrices
@@ -72,7 +72,6 @@ sample_dbl <- FindClusters(sample_dbl)
 sample_dblannotations <- sample_dbl@meta.data$seurat_clusters
 sample_dblhomotypic.prop <- modelHomotypic(sample_dblannotations) 
 sample_dblnExp_poi <- round(formula(dim(sample)[[2]])*nrow(sample_dbl@meta.data)) #This line is a bit annoying. The formula I defined above works well in the range that the data was drawn from but does not for larger datasets with more recovered cells. When there are more cells, you could divide by number of runs to estimate the doublet rate. 
-sample_dblnExp_poi.adj <- round(sample_dblnExp_poi*(1-sample_dblhomotypic.prop)) #This line is not actually used and could be removed, it is only used in cases when you want to run doublet finder more than once or which to play around with the Poisson distribution used. 
 sample_dbl <- doubletFinder(sample_dbl, PCs = 1:18, pN = pN, pK = pK, nExp = sample_dblnExp_poi, reuse.pANN = FALSE, sct = T)
 colnames(sample_dbl@meta.data)[10] <- "Singlet_Doublet"
 
