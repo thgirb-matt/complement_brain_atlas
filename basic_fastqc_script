@@ -8,12 +8,12 @@
 #SBATCH --ntasks=160            # number of parallel processes (tasks)
 #SBATCH --ntasks-per-node=40    # tasks to run per node
 #SBATCH --exclusive             # exclusive node access
-#SBATCH --account=scw2183       # This is my job account
+#SBATCH --account=scwXXXX      # This is my job account
 #SBATCH --mail-type=all
-#SBATCH --mail-user=brightm1@cardiff.ac.uk
+#SBATCH --mail-user=email@address
 
 #get to directory
-cd /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_qc
+cd /filepath/dir_with_files_to_qc
 
 #load modules
 module load FastQC/0.12.1
@@ -21,10 +21,10 @@ module load multiqc/1.7
 
 for filename in *.fastq.gz
 do
-        fastqc -o /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_qc/fastqcouts $filename
+        fastqc -o /filepath/dir_with_files_to_qc/fastqcouts $filename
 done
 
 #Run multiqc
-cd /scratch/c.c23122043/complement_brain_atlas/dir_with_files_to_qc/fastqcouts
+cd /filepath/dir_with_files_to_qc/fastqcouts
 
 multiqc .
