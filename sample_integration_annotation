@@ -1,0 +1,141 @@
+#### snRNAseq project for complement brain atlas and PhD
+### Using 7 frontal cortex datasets, with 76 samples in total all healthy brain. 
+## GSE174367 - 8 samples
+## GSE202210 - 6 samples
+## GSE205642 - 2 samples
+## GSE243292 - 2 samples
+## GSE254205 - 7 samples
+## GSE254569 - 16 samples
+## GSE261983 - 35 samples
+
+### Using 7 datasets, consisting of 95 donors, with a mix of AD and non-demented controls (NDC).
+## GSE167490 - 9 samples, all 9 AD
+## GSE183068 - 36 samples, 8 control, 28 AD
+## GSE243292 - 10 samples, 2 controls, 8 AD
+## GSE254205 - 25 samples, 7 control, 18 AD
+## GSE174367 - 8 samples, all 8 controls
+## GSE202210 - 6 samples, all 6 controls
+## GSE261983 - 7 samples, all 7 controls and all chosen to be 50+ years old, any sample <50yrs old was not included in the dataset. 
+
+#The same general pipeline outlined below was used on both the healthy only and the mixed NDC/AD atlas, with the necessary specification of filepath, GSE_code, sample number and cluster numbers all changed as needed. 
+
+# Making a Merged Object -----------------------------------------------
+
+#Loading library 
+library(dplyr)
+library(patchwork)
+library(Seurat)
+library(ggplot2)
+library(sctransform)
+options(future.globals.maxSize = 120000 * 1024^2)
+#Going to run SCTransform on all the merged dataset objects and add the dataset and sample name to each object. Will do this one dataset at a time. 
+GSE_code_sampleX <- readRDS("/filepath/processed_objects/GSE_code_sampleX.Rds") #Load in all the samples from the given dataset. These are the samples after pre-processing through the pipeline given in the sample_preprocessing code. 
+
+#With all samples from a dataset loaded in, dataset and sample number metadata were added to each sample. 
+GSE_code_sample1$dataset <- "GSE_code" # GSE_code simply being a stand in for whichever of the above projects I was working on.
+GSE_code_sample1$sample <- "sample1"
+
+GSE_code_sample2$dataset <- "GSE_code"
+GSE_code_sample2$sample <- "sample2"
+
+GSE_code_sampleX$dataset <- "GSE_code" #This was simply repeated for every sample in the dataset.
+GSE_code_sampleX$sample <- "sampleX"
+
+GSE_code_merge <- merge(x= GSE_code_sample1, y=list(GSE_code_sample2, GSE174367_t8)) #List of all samples in the dataset exlcuding the first. 
+GSE_code_merge[["RNA"]] <- JoinLayers(GSE_code_merge[["RNA"]]) 
+GSE_code_merge <- SCTransform(GSE_code_merge,
+                               vars.to.regress = c("percent.mt")) #SCTransform for data normalisation, scaling and log2 transformation as well as identificaiton of variable features. 
+
+SaveSeuratRds(GSE_code_merge, file = "/filepath/processed_objects/GSE_code_merge.Rds")
+
+# Making the Integrated Object --------------------------------------------
+
+#Load in all the merged objects and make a list containing them all 
+GSE174367_merge <- readRDS("/filepath/processed_objects/GSE174367_merge.Rds")
+GSE202210_merge <- readRDS("/filepath/processed_objects/GSE202210_merge.Rds")
+GSE205642_merge <- readRDS("/filepath/processed_objects/GSE205642_merge.Rds")
+GSE243292_merge <- readRDS("/filepath/processed_objects/GSE243292_merge.Rds")
+GSE254205_merge <- readRDS("/filepath/processed_objects/GSE254205_merge.Rds")
+GSE254569_merge <- readRDS("/filepath/processed_objects/GSE254569_merge.Rds")
+GSE261983_merge <- readRDS("/filepath/processed_objects/GSE261983_merge.Rds")
+
+allcells <- merge(x= GSE174367_merge, y=list(GSE202210_merge,GSE205642_merge,GSE243292_merge,GSE254205_merge,GSE254569_merge,GSE261983_merge))
+
+#Having run SCTransform on all of the merged objects, they all had a list of variable genes. Integration features will pull from those variable features the top 3000 across all datasets. I will use these for the PCA i will run on the data. 
+integration_features <- SelectIntegrationFeatures(list(GSE174367_merge, GSE202210_merge, GSE205642_merge, GSE243292_merge, GSE254205_merge, GSE254569_merge, GSE261983_merge), nfeatures = 3000)
+rm(GSE174367_merge, GSE202210_merge, GSE205642_merge, GSE243292_merge, GSE254205_merge, GSE254569_merge, GSE261983_merge) #No longer need the separate objects so clear up space in the environment
+gc()
+
+VariableFeatures(allcells)<-integration_features
+all_cells <- RunPCA(allcells, features = integration_features)
+all_cells <- IntegrateLayers(
+  object = all_cells, method = HarmonyIntegration,
+  orig.reduction = "pca", new.reduction = "harmony",
+  verbose = FALSE, normalization.method = "SCT"
+)  #Running Harmony for data integration and batch correction. The outputs are adjusted dimensinoal reduction values. 
+
+all_cells <- RunUMAP(all_cells, dims=1:30, reduction = "harmony", reduction.name = "umap.integrated")
+DimPlot(all_cells, reduction = "umap.integrated", raster=F)
+all_cells <- FindNeighbors(all_cells, reduction = "harmony", dims = 1:30)
+all_cells <- FindClusters(all_cells, resolution = 0.8, cluster.name = "harmony_clusters")
+SaveSeuratRds(all_cells, file="/filepath/processed_objects/unannotated_allcells.Rds")
+
+# Automatic Cell Annotation ---------------------------------------------------------
+#Loading library 
+library(tidyverse)
+library(patchwork)
+library(Seurat)
+library(sctransform)
+library(SingleR)
+library(scRNAseq)
+library(scuttle)
+library(rrMisc)
+library(scCustomize)
+options(future.globals.maxSize = 120000 * 1024^2)
+
+unannotated_allcells <- readRDS("/filepath/processed_objects/unannotated_allcells.Rds")
+
+allen_m1c_2019_ssv4 <- SCTransform(allen_m1c_2019_ssv4) #Data downloaded from the Azimuth website https://azimuth.hubmapconsortium.org/references/
+motor.refscExp <- as.SingleCellExperiment(allen_m1c_2019_ssv4, assay = "SCT")
+motor.refscExp
+
+#I want to try taking a random subset of about 70000 cells (10%) and run the annotation on that. 
+set.seed(150) #This is for reproducability 
+sampled.cells <- sample(colnames(unannotated_allcells), size=70000, replace = F)
+subset_object <- subset(unannotated_allcells, cells = sampled.cells)
+DimPlot(subset_object, reduction = "umap.integrated", label = T) #I can see that this is visually a good subset of the whole dataset
+#This should work.
+subset_scExp <- as.SingleCellExperiment(subset_object, assay="SCT")
+subset.predict <- SingleR(test=subset_scExp, ref = motor.refscExp, assay.type.test = 2, assay.type.ref = 2 , labels = motor.refscExp$subclass)#This does run without taking a crazy long time, about 45 mins. 
+
+subset_object[["allan.predict"]] <- subset.predict$labels #This adds a metadata column to every cell of the predicted cell label based on the reference dataset. 
+
+annotated_subset <- subset_object
+
+DimPlot(annotated_subset, reduction = "umap.integrated", group.by = "allan.predict", label = T, repel=T)+
+  DimPlot(annotated_subset, reduction = "umap.integrated", group.by = "seurat_clusters", label = T, repel=T) #This plot the seurat clusters and cell label clusters side by side to help with visualisation
+
+FeaturePlot_scCustom(unannotated_allcells, features = "GFAP", raster = F) #Feature plots were used to visually inspect the distribution of gene expression amongst cell types. 
+
+DotPlot_scCustom(unannotated_allcells, features = c("GFAP", "SLC1A2", "AGT", "AQP4", "ALDH1L1","CLDN5", "VWF", "FLT1", "ABCG2", "SLC17A7", "SLC17A6", "GRIN1","COL1A1", "COL1A2","COL3A1", "COL12A1", "MMP2","FMO2", 
+                                        "ALDH1A2","GAD1", "GAD2", "PVALB", "VIP", "SST","ITGAM", "CX3CR1", "P2RY12", "CD68", "MAG","MBP","MOBP","MOG", "PLP1", "OLIG1", "OLIG2", "PDGFRA", "EPN2", "NEU4", "TNR"),
+                            scale.by = "size", dot.scale = 8) + 
+theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, face = "bold"), 
+      axis.text.y = element_text(face = "bold")) + 
+      geom_vline(xintercept = c(5.5, 9.5, 12.5, 19.5,24.5, 28.5, 33.5), linetype = "dashed") #This was a dot plot of knowledge based cell type markers that identified which clusters were expressing the cell specific markers in each subset. 
+
+#Based on automatic and manual annotation, I can now rename each cluster to the cell type they represent. 
+unannotated_allcells <- RenameIdents(unannotated_allcells, `A` = "Astrocytes") #Here A represents a cluster e.g cluster 6 (so replace A with 6), for every additional cluster, the new annotation needs to be specified. e.g. RenameIdents(unannotated_allcells, `6` = "Astrocytes", `12` = "Astrocytes)
+unannotated_allcells <- RenameIdents(unannotated_allcells, `B` = "OPC")
+unannotated_allcells <- RenameIdents(unannotated_allcells, `C` = "Microglia")
+unannotated_allcells <- RenameIdents(unannotated_allcells, `D` = "Endothelial Cells")
+unannotated_allcells <- RenameIdents(unannotated_allcells, `E` = "Fibroblast")
+unannotated_allcells <- RenameIdents(unannotated_allcells, `F` = "Oligodendrocytes")
+unannotated_allcells <- RenameIdents(unannotated_allcells,`G`= "Excitatory Neuron")
+unannotated_allcells <- RenameIdents(unannotated_allcells,`H`= "Inhibitory Neurons")
+unannotated_allcells <- RenameIdents(unannotated_allcells, `I` = "Pericyte")
+
+Idents(unannotated_allcells) <- fct_relevel(Idents(unannotated_allcells), c("Astrocyte", "Endothelial", "Excitatory Neuron","Fibroblast", "Inhibitory Neuron", "Microglia", "Oligodendrocyte", "OPC", "Pericyte")) #Reorder the factors to be in alphabetical order. 
+
+#Now to save the fully integrated and annotated object. 
+SaveSeuratRds(unannotated_allcells, file="/filepath/processed_objects/alldata.Rds")
