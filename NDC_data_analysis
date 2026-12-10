@@ -1,0 +1,497 @@
+# This script focuses on visualisation and analysis of the combined NDC only data. 
+# Basic Visuals -----------------------------------------------------------
+#Start by loading in the libraries I need. 
+library(tidyverse)
+library(patchwork)
+library(Seurat)
+library(scCustomize)
+library(readxl)
+library(viridis)
+
+#Loaded in the integrated and annotated object here with the name allcells
+
+#Reorder the factor levels to be in alphabetical order. This is to remain consistent throughout.
+Idents(allcells) <- fct_relevel(Idents(allcells), c("Astrocyte", "Endothelial", "Excitatory Neurons","Fibroblast", "Inhibitory Neurons", "Microglia", "Oligodendrocyte", "OPC"))
+
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2", "COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "C3", "CFB","CFD", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9", "SERPING1", "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFI", "CFP", "CLU", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "NPTX1", "NPTX2", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5","C1QBP", "CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "C3AR1", "C5AR1", "C5AR2", "VSIG4", "NPTXR", "NRP1", "NRP2")
+complement.comp <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB","CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9")
+complement.reg.rec <- c("C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU","SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2",  "C1QBP","C3AR1", "C5AR1", "C5AR2", "CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2")
+
+#Sometimes the axes of the figure plot dimplot look too far away from the UMAP, this can be fixed by editing the DimPlot_scCustom code. To do this call trace(DimPlot_scCustom, edit = T) and then play with the area values in the plot_layout object. 
+#In this case I used figure_layout <- c(area(t = 1, l = 2, b = 11, r = 11),area(t = 9, l = 2, b = 11, r = 3)) (the first brackets is for the normal plot, the second area function is for the axes, only adjust these until happy).
+#When done, call untrace(DimPlot_scCustom) and the function will return to default parameters. (Default is area(t = 10, l = 1, b = 12, r = 2) so ultimately, I just brought everything in by one. This will need to be done for feature plots too.  
+
+#Anotated UMAP visualisation
+DimPlot_scCustom(allcells, figure_plot = T, label = T, label.size = 6, raster = F, reduction = "umap.integrated")+
+  xlab("UMAP1")+ylab("UMAP2")+
+  theme(axis.title = element_text(size=30,face = "bold"), axis.line = element_line(linewidth = 2, arrow = arrow(angle = 15,length = unit(0.5, "cm"), type = "closed"))) & NoLegend()
+
+#Dotplot of complement gene expression across cell types
+DotPlot_scCustom(allcells, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+ #The [-9] is to removed MBL2 which is not present in the data. 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), 
+        legend.key.size = unit(0.5,"cm"), 
+        legend.title = element_text(size = 12)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash")
+
+DotPlot_scCustom(allcells, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), 
+        legend.key.size = unit(0.5,"cm"), 
+        legend.title = element_text(size = 12)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash" )
+
+#Visualisation of key metadata
+metadata <- allcells@meta.data
+samples <- distinct(metadata, orig.ident, .keep_all = T)
+
+ggplot(data=samples) + 
+  geom_histogram(mapping = aes(x= Age, fill = dataset),colour = "#000000" , binwidth = 3)+
+  geom_density(mapping = aes(x=Age, y=after_stat(count*3)),color = "#DD0000", linewidth = 2) +
+  ggtitle("Age distribution")+ 
+  scale_x_continuous(name = "Age (years)",breaks = seq(15, 105, by = 15)) + scale_y_continuous(name = "Frequency", breaks = seq(0,10,2)) +
+  theme_classic() + theme(plot.title = element_text(size = 30, face = "bold", hjust = 0.5), 
+                          axis.text = element_text(size = 20),
+                          axis.title = element_text(size = 24, face = "bold"))
+
+ggplot(data=metadata) + 
+  geom_bar(mapping = aes(x= age_range, fill= cell.label))+
+    ggtitle("Age distribution")+
+  theme_classic() + theme(plot.title = element_text(hjust = 0.5))
+
+ggplot(data = samples) +
+  geom_bar(mapping = aes(x=Sex, fill = Sex)) + theme_classic() + 
+  scale_y_continuous(name = "Count", breaks = seq(0,50,5), limits = c(0,48))+
+  ggtitle("Sex Distribution") + theme(plot.title = element_text(size = 30, face ="bold",hjust = 0.5),
+                                      legend.position = "none",
+                                      axis.title.y = element_text(size = 24, face = "bold"),
+                                      axis.text.y = element_text(size = 20), 
+                                      axis.title.x =  element_blank(), 
+                                      axis.text.x = element_text(size=26))
+
+# Sex and Age Differences -------------------------------------------------
+library(tidyverse)
+library(patchwork)
+library(Seurat)
+library(scCustomize)
+library(readxl)
+
+metadata <- allcells@meta.data
+
+metadata["sex.cell"] <- paste0(metadata$cell.label, "_", metadata$Sex)
+metadata$sex.cell <- as.factor(metadata$sex.cell)
+metadata["age_range"] <- cut(metadata$Age, breaks = c(0,40, 60, 80, Inf), labels = c("17-40", "41-60", "61-80", "80+"), right = FALSE)
+allcells@meta.data <- metadata
+
+Idents(allcells) <- allcells$sex.cell
+Idents(allcells) <- metadata$age_range
+levels(Idents(allcells))
+
+#Depending on whether sex.cell or age_range were set as the Idents the two plots below can be used to visualise complement gene expression stratified by age or sex. 
+DotPlot_scCustom(allcells, features = complement.comp [-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+ # MBL2 is again removed here. 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), axis.title.y = element_text(size = 16, angle = 90, vjust = 2.5))+ 
+  ylab("Age (years)") +
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash")
+
+
+DotPlot_scCustom(allcells, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), axis.title.y = element_text(size = 16, angle = 90, vjust = 2.5))+ 
+  ylab("Age (years)") +
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash" )
+
+DEGs <- FindMarkers(allcells, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = "80+", ident.2 = "17-40")
+comp.indices <- match(complement.genes, rownames(DEGs))
+comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+comp.res <- na.omit(comp.res)
+comp.res$gene <- sub("\\..*", "", rownames(comp.res))
+write_excel_csv(comp.res, file = "/scratch/c.c23122043/Results/Healthy_data/age_DEA.csv") 
+
+Idents(allcells) <- allcells$cell.label
+cell.list <- levels(Idents(allcells))
+Idents(allcells) <- paste0(allcells$cell.label, " ", allcells$Sex)
+Idents(allcells) <- fct_relevel(Idents(allcells), c("Astrocyte F","Astrocyte M",
+                                                    "Endothelial F","Endothelial M",
+                                                    "Excitatory Neurons F","Excitatory Neurons M",
+                                                    "Fibroblast F","Fibroblast M",
+                                                    "Inhibitory Neurons F", "Inhibitory Neurons M",
+                                                    "Microglia F", "Microglia M",
+                                                    "Oligodendrocyte F","Oligodendrocyte M",
+                                                    "OPC F","OPC M"))
+comp.res.list <- list()
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3",  "CFB","CFD","C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9",  "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH","CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1","VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "C1QBP", "C3AR1", "C5AR1", "C5AR2","CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2",  "VSIG4",  "NRP1", "NRP2","NPTXR","NPTX1", "NPTX2")
+
+for (celltype in cell.list) {
+  
+  ident1 <- paste0(celltype, " M")
+  ident2 <- paste0(celltype, " F")
+  
+  DEGs <- FindMarkers(allcells, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = ident1, ident.2 = ident2)
+  comp.indices <- match(complement.genes, rownames(DEGs))
+  comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+  comp.res$celltype <-  celltype
+  
+  comp.res.list[[celltype]] <- comp.res
+}
+
+all.comp.df <- bind_rows(comp.res.list) %>% na.omit()
+all.comp.df$gene <- sub("\\..*", "", rownames(all.comp.df))
+write_excel_csv(all.comp.df, file = "/scratch/c.c23122043/Results/Healthy_data/sex_DEA.csv")
+
+
+
+
+
+# Pseudobulk for DEA ------------------------------------------------------
+library(glmGamPoi)
+library(tidyverse)
+library(patchwork)
+library(SingleCellExperiment)
+library(DESeq2)
+library(Seurat)
+library(scCustomize)
+library(pheatmap)
+library(readxl)
+
+allcells <- readRDS("/scratch/c.c23122043/processed_objects/rounded_soup/allcells.Rds")
+Frontal_metadata <- read_excel("Frontal_metadata.xlsx", col_types = c("text", "text", "skip", "numeric", "text", "skip", "skip"))
+#To run the DEA, I need to pseudobulk the data. This is normally done on the un-normalised, raw, counts so I extract the counts from the Seurat object and convert it to a SingleCellExperiment. First, i need to join the RNA count layers
+allcells[["RNA"]] <- JoinLayers(allcells[["RNA"]])
+sce <- as.SingleCellExperiment(allcells, assay = "RNA")
+
+#I am using the pseudobulk function from the glmGamPoi package, rather than the Seurat aggregateexpression, as it keeps the metadata for you. 
+bulked.cells <- pseudobulk(sce, group_by = vars(sample, cell.label))
+
+
+#To make a dds object, you need the countsData and colData, below I am setting up these datasets. 
+bulk.meta <- as.data.frame(bulked.cells@colData@listData)
+names(bulk.meta)[1] <- "Sample"
+
+bulk.meta<- right_join(Frontal_metadata, bulk.meta, by = "Sample")
+
+levels(bulk.meta$cell.label)
+bulk.meta$cell.label <- fct_relevel(bulk.meta$cell.label, c("Astrocyte", "Endothelial", "Excitatory Neurons", "Inhibitory Neurons", "Microglia", "Oligodendrocyte", "OPC")) #I relevel the cell labels to order them alphabetically as really the order is arbritary in this analysis.
+bulk.meta["age_range"] <- cut(bulk.meta$Age, breaks = c(0,40,60,80, Inf), labels = c("Age17-40","Age41-60", "Age61-80", "Age80+"), right = FALSE) #Continuous variables only make sense in DESeq2 if there is a constant logfold change seen for unit increase in the continuous variable. This is is not necessarily true with age so I am separating age into a age ranges to still account for some of the effect of age. These age ranges are the same ranges I use when I plot the data. I need to remain consistent. 
+bulk.meta[["cell_by_age"]] <- paste0(bulk.meta$cell.label, "_", bulk.meta$age_range)
+bulk.meta$cell_by_age <- as.factor(bulk.meta$cell_by_age)
+
+rownames(bulk.meta) <- paste0(bulk.meta$Sample, ".", bulk.meta$cell.label)
+
+cts<- bulked.cells@assays@data$counts
+coldata <- bulk.meta
+coldata.cells$age_range <- as.factor(coldata.cells$age_range)
+rownames(coldata) <- coldata$cell_by_age
+
+
+#I need to ensure that all the column names in countData and rownames in colData are the same and in the same order. 
+all(colnames(cts) %in% rownames(coldata)) #All the same names are present
+all(colnames(cts) == rownames(coldata))  #But not in the same order I need to reorder them
+cts <- cts[, rownames(coldata)]
+
+Micro.data <- subset(coldata, coldata$cell.label=="Microglia")
+rownames(Micro.data) <- paste0(Micro.data$Sample, ".", Micro.data$cell.label)
+columns_to_keep <- which(colnames(cts)%in%rownames(Micro.data))
+Micro.cts <- cts[,columns_to_keep]
+
+all(colnames(Micro.cts) %in% rownames(Micro.data)) #All the same names are present
+all(colnames(Micro.cts) == rownames(Micro.data))  #But not in the same order I need to reorder them
+Micro.cts <- Micro.cts[, rownames(Micro.data)]
+
+names(coldata)
+
+#I need to make the DESeqDataSet object now, I am still not settled on the design but this is what I think will work. 
+dds <- DESeqDataSetFromMatrix(countData = Micro.cts, colData = Micro.data, design =  ~ Dataset + age_range)
+dds
+
+#I will prefilter the data to remove all genes with less than a total of 100 counts in them. This reduces memory and increases speed. 
+keep <- rowSums(cts)>10
+table(keep)
+dds <- dds[keep,]
+
+#Now the data should be in a position to run DESeq on. 
+dds <- DESeq(dds)
+res <- results(dds, alpha = 0.05)
+summary(res)
+res
+complement.indices <- match(complement.genes, res@rownames)
+young_old <- results(dds)[complement.indices, ]
+young_old_data <- as.data.frame(young_old@listData, row.names = complement.genes)
+
+results <- as.data.frame(res@listData)
+rownames(results) <- res@rownames
+
+write_excel_csv(results, file = "/scratch/c.c23122043/Age_DEA_results/microglial_age_DEA.csv")
+
+#I want to do some visual quality checks, this includes looking at a PCA, this can be done as below. I see decent clustering due to cell type with some spread in certain cell types being due to age. 
+vsd <- vst(dds, blind = F)
+pca <- plotPCA(vsd, intgroup = c("Dataset", "age_range", "Sex", "cell.label"), returnData = T)
+percentVar <- round(100 * attr(pca, "percentVar"))
+ggplot(pca, aes(PC1, PC2, color=cell.label, shape=Dataset)) +
+  geom_point(size=3) +
+  xlab(paste0("PC1: ",percentVar[1],"% variance")) +
+  ylab(paste0("PC2: ",percentVar[2],"% variance")) + 
+  coord_fixed()+ theme_classic()
+
+
+# C3+/- Microglia ---------------------------------------------------------
+library(glmGamPoi)
+library(tidyverse)
+library(patchwork)
+library(SingleCellExperiment)
+library(DESeq2)
+library(Seurat)
+library(scCustomize)
+library(pheatmap)
+library(readxl)
+library(ggrepel)
+
+microglia <- subset(allcells, idents = "Microglia")
+table(Idents(microglia))
+
+micrometa <- microglia@meta.data
+micrometa[["C3_count"]] <- FetchData(microglia, vars = "C3", layer = "counts")
+micrometa[["C3_status"]] <- ifelse(micrometa$C3_count>0, "C3 positive", "C3 negative")
+names(micrometa)
+micrometa$C3_status <- as.factor(micrometa$C3_status)
+
+microglia@meta.data <- micrometa
+Idents(microglia) <- microglia$C3_status
+DotPlot_scCustom(microglia, features = complement.reg.rec, scale = T, dot.scale = 18, scale.by = "size") + theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 18, face = "bold"), axis.text.y = element_text(size = 18, face = "bold"))
+DotPlot_scCustom(microglia, features = complement.reg.rec, scale = T) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+q <- DotPlot_scCustom(microglia, features = complement.genes) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+write_csv(q$data, file = "/scratch/c.c23122043/microcompgenes.csv")
+
+
+## DESeq2 the Microglia
+sce <- as.SingleCellExperiment(microglia, assay = "RNA")
+bulk.micro <- pseudobulk(sce, group_by = vars(orig.ident, C3_status))
+bulk.meta <- as.data.frame(bulk.micro@colData@listData)
+Frontal_metadata <- read_excel("Frontal_metadata.xlsx", col_types = c("text", "text", "skip", "numeric", "text", "skip", "skip"))
+Frontal_metadata[["orig.ident"]] <- paste0(Frontal_metadata$Dataset,"_", Frontal_metadata$Sample)
+bulk.meta <- right_join(Frontal_metadata, bulk.meta, by = "orig.ident")
+bulk.meta["age_range"] <- cut(bulk.meta$Age, breaks = c(0,40, 60, 80, Inf), labels = c("17-40", "41-60", "61-80", "80+"), right = FALSE)
+rownames(bulk.meta) <- paste0(bulk.meta$orig.ident, ".", bulk.meta$C3_status)
+
+
+cts <- bulk.micro@assays@data$counts
+coldata <- bulk.meta
+
+#I need to ensure that all the column names in countData and rownames in colData are the same and in the same order. 
+all(colnames(cts) %in% rownames(coldata)) #All the same names are present
+all(colnames(cts) == rownames(coldata))  #But not in the same order I need to reorder them
+cts <- cts[, rownames(coldata)]
+
+dds <- DESeqDataSetFromMatrix(countData = cts, colData = coldata, design = ~ orig.ident + C3_status)
+dds
+complement.indices <- match(complement.genes, rownames(cts))
+rowSums(cts[complement.indices,])
+keep <- rowSums(cts)>10
+dds <- dds[keep,]
+dds <- DESeq(dds)
+res <- results(dds)
+summary(res)
+res
+comp.indices <- match(complement.genes, rownames(res))
+comp.indices <- na.omit(comp.indices)
+comp.res <- as.data.frame(res[comp.indices,])
+rownames(comp.res) <- rownames(res[comp.indices,])
+allres <- as.data.frame(res)
+C3row <- match("C3", allres$gene.id)
+allresnoc3 <- allres[-22132,]
+allres[22132,8] <- 100000000
+## Volcano Plot of data 
+allresnoc32$diffexp <- "NO"
+allresnoc32$diffexp[allresnoc32$log2FoldChange > 0.26 & allresnoc32$padj < 0.001] <- "UP"
+allresnoc32$diffexp[allresnoc32$log2FoldChange < -0.26 & allresnoc32$padj < 0.001] <- "DOWN"
+allresnoc32$geneid <- rownames(allresnoc32)
+allresnoc32$delabel <- NA
+allresnoc32$delabel <- ifelse(allresnoc32$diffexp != "NO" & allresnoc32$geneid %in% complement.genes, allresnoc32$geneid, "")
+remove <- match("IGHGP", rownames(allresnoc32))
+plotdata <- allresnoc32[-remove, ]
+
+ggplot(data = plotdata, mapping = aes(x = log2FoldChange, y = -log10(padj), colour = diffexp))+
+  geom_point() + theme_classic() + 
+  geom_vline(xintercept=c(-0.26, 0.26), col="red") +geom_hline(yintercept=-log10(0.001), col="red") +
+  scale_color_manual(values=c("blue", "black", "red"))+
+  geom_text_repel(data = subset(plotdata, plotdata$diffexp == "DOWN"),
+                  label = subset(plotdata, plotdata$diffexp == "DOWN")$delabel, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 4, direction = "y", hjust = 0.5, 
+                  nudge_x = -3.7 -subset(plotdata, plotdata$diffexp == "DOWN")$log2FoldChange, nudge_y = 3) +
+  geom_text_repel(data = subset(plotdata, plotdata$diffexp == "UP"),
+                  label = subset(plotdata, plotdata$diffexp == "UP")$delabel, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 4, direction = "y", hjust = 0.5, 
+                  nudge_x = 1-subset(plotdata, plotdata$diffexp == "UP")$log2FoldChange, nudge_y = 3)+
+  theme(axis.title = element_text(size = 20), axis.text = element_text(size=16), legend.position = "none")
+
+
+# Pathway Analysis --------------------------------------------------------
+library(fgsea)
+allres$gene.id <- rownames(allres)
+allres <- as_tibble(allres)
+pea <- allres %>% dplyr::select(stat, gene.id)
+pea <- pea[,c(2,1)]
+ranks <- deframe(pea)
+head(ranks,20)
+
+
+pathways.hallmark <- gmtPathways("/scratch/c.c23122043/pathways/h.all.v2024.1.Hs.symbols.gmt")
+fgseaRes <- fgsea(pathways=pathways.hallmark, stats = ranks)
+fgseaResTidy <- fgseaRes %>%
+  as_tibble() %>%
+  arrange(desc(NES))
+
+ggplot(fgseaResTidy, aes(reorder(pathway, NES), NES)) +
+  geom_col(aes(fill=padj<0.05)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="Hallmark pathways NES from GSEA") + 
+  theme_minimal()
+
+pathways.go <- gmtPathways("/scratch/c.c23122043/pathways/c5.all.v2024.1.Hs.symbols.gmt")
+fgseaResgo <- fgsea(pathways=pathways.go, stats = ranks)
+fgseaResgoTidy <- fgseaResgo %>%
+  as_tibble() %>%
+  arrange(desc(NES))
+fgseaResgoTidy <- as.data.frame(fgseaResgoTidy)
+write_excel_csv(fgseaResgoTidy, "/scratch/c.c23122043/GOPathways.csv")
+
+
+# This code allows pathway scores to be plotted on the UMAP. 
+E <- allcells@reductions$pca@feature.loadings
+
+gesecaRes <- geseca(pathways.hallmark, E, minSize = 5, maxSize = 500, center = FALSE, eps=1e-100)
+gesecaResgo <- geseca(pathways.go, E, minSize = 5, maxSize = 500, center = FALSE, eps=1e-100)
+plotCoregulationProfileReduction(pathways.hallmark$HALLMARK_APOPTOSIS, allcells, reduction="umap.integrated", order = T, raster = F)
+
+Plotpath <- GOPathways[c(32,55,90,2,5,148,156,1104,1071,38,49,313,423,525,31,161,171,592,1499,2270,33,163,236,725,93,181,495,211,459,389,525,658,754,1071,1107,20,47,74,78,338,1258,1597,1615,126,166,395),]
+Plotpath <- subset(Plotpath, padj<0.05)
+Plotpath$pathway <- sub("^[^_]*_","",Plotpath$pathway)
+myeloidpaths <- Plotpath[c(1:8),1:6]
+phagopaths <- Plotpath[c(9:12),1:6]
+chemopaths <- Plotpath[c(14:16),1:6]
+myeloidpaths <- myeloidpaths %>% arrange(desc(NES))
+phagopaths <- phagopaths %>% arrange(desc(NES))
+chemopaths <- chemopaths %>% arrange(desc(NES))
+myeloidpaths$pathway <- as.factor(myeloidpaths$pathway)
+myeloidpaths <- myeloidpaths %>% mutate(pathway = reorder(pathway, NES, FUN = max))
+phagopaths$pathway <- as.factor(phagopaths$pathway)
+phagopaths <- phagopaths %>% mutate(pathway = reorder(pathway, NES, FUN = max))
+chemopaths$pathway <- as.factor(chemopaths$pathway)
+chemopaths <- chemopaths %>% mutate(pathway = reorder(pathway, NES, FUN = max))
+comppath <- GOPathways[c(75,86,177,208,312),]
+comppath  <- subset(comppath, padj<0.05)
+comppath$pathway <- as.factor(comppath$pathway)
+comppath <- comppath %>% mutate(pathway = reorder(pathway, NES, FUN = max))
+comppath$pathway <- sub("^[^_]*_","",comppath$pathway)
+comppath <- comppath[-7]
+
+ggplot(data = myeloidpaths)+geom_point( mapping = aes(x = NES, y = pathway, colour = padj), size = 8) + scale_color_gradient(low = "#FF0000", high = "#0000FF") + theme_classic() + theme(axis.title.y = element_blank(), axis.text = element_text(size = 16, face = "bold"), axis.title.x = element_text(size = 20, face = "bold"), legend.title = element_text(size = 18), legend.text = element_text(size = 14), legend.key.size = unit(1, "cm"))
+
+otherpaths <- rbind(phagopaths, chemopaths, comppath)
+otherpaths$pathway <- fct_relevel(otherpaths$pathway, "COMPLEMENT_ACTIVATION", after = 8)
+
+ggplot(data = otherpaths)+geom_point( mapping = aes(x = NES, y = pathway, colour = padj), size = 8) + scale_color_gradient(low = "#FF0000", high = "#0000FF") + theme_classic() + theme(axis.title.y = element_blank(), axis.text = element_text(size = 16, face = "bold"), axis.title.x = element_text(size = 20, face = "bold"), legend.title = element_text(size = 18), legend.text = element_text(size = 14), legend.key.size = unit(1, "cm"))
+
+
+
+# DGEA without Pseudobulk -------------------------------------------------
+#Will try DGEA using Seurat's find markers but this will take so much time and memory I will subset the cells first. 
+library(tidyverse)
+library(patchwork)
+library(Seurat)
+library(scCustomize)
+library(pheatmap)
+library(readxl)
+library(ggrepel)
+
+
+micro <- subset(allcells, cell.label == "Microglia")
+micro[["RNA"]] <- JoinLayers(micro[["RNA"]])
+DefaultAssay(micro) <- "RNA"
+micro <- NormalizeData(micro)
+micro$age_range <- cut(micro$Age, breaks = c(0, 59, Inf), labels = c("Age<60","Age60+"), right = FALSE)
+Idents(micro) <- micro$age_range
+
+DEGs <- FindMarkers(micro, assay = "RNA", test.use = "MAST", min.pct = 0.00001, latent.vars = c("orig.ident","dataset"), ident.1 = "Age60+", ident.2 = "Age<60")
+
+saveRDS(DEGs, file = "/scratch/c.c23122043/Results/Age_DEA_results/MicroMASTDEA_datasetadj.Rds")
+
+sigres <- subset(MASTDEAresults, MASTDEAresults$p_val_adj<0.05) #Subsetting to keep only significant genes
+comp.indices <- match(complement.genes, rownames(sigres)) #Identifying the rows in which the complement genes are
+comp.res <- sigres[comp.indices, ] # Extracting the complement gene data from the dataframe. 
+filtered.comp.res <- na.omit(comp.res) # Removing NAs where the complement genes are not significant. 
+saveRDS(filtered.comp.res, file = "/scratch/c.c23122043/Results/Age_DEA_results/microglia_complement_MAST.Rds")
+
+which(!complete.cases(OPC_MASTDEAresults))
+sigres <- subset(OPC_MASTDEAresults, OPC_MASTDEAresults$p_val_adj<0.05)
+comp.indices <- match(complement.genes, rownames(sigres))
+comp.res <- sigres[comp.indices, ]
+filtered.comp.res <- na.omit(comp.res)
+saveRDS(filtered.comp.res, file = "/scratch/c.c23122043/Results/Age_DEA_results/OPC_complement_MAST.Rds")
+
+
+#Make a volcano plot of the microglial results. 
+MicrogliaMASTDEAresults <- MicrogliaMASTDEAresults[MicrogliaMASTDEAresults$p_val_adj<1,] #I want to filter out a lot of the noise, so remove all points with a p_val_adj of 1
+#Now I will annotate the genes that are up and down regulated. I can change the logFC values depending on the results. But key values include 0.264 = 20% increase, 0.138 = 10% increase, 0.585 = 50% increase, 0.415 = 33% increase.
+MicrogliaMASTDEAresults$diffexp <- "NO" #Setting default value to NO
+MicrogliaMASTDEAresults$diffexp[MicrogliaMASTDEAresults$avg_log2FC > 0.265 & MicrogliaMASTDEAresults$p_val_adj < 0.001] <- "UP" # Drawing out the upregulated genes at the 20% increase in expression level
+MicrogliaMASTDEAresults$diffexp[MicrogliaMASTDEAresults$avg_log2FC < -0.265 & MicrogliaMASTDEAresults$p_val_adj < 0.001] <- "DOWN" # Drawing out downregulated genes byt the same level
+MicrogliaMASTDEAresults$geneid <- rownames(MicrogliaMASTDEAresults) 
+#This is how I set up for the labelling. 
+MicrogliaMASTDEAresults$delabel <- NA
+MicrogliaMASTDEAresults$delabel <- ifelse(MicrogliaMASTDEAresults$diffexp != "NO" & MicrogliaMASTDEAresults$geneid %in% complement.genes, MicrogliaMASTDEAresults$geneid, "")#This will only label significant complement genes.
+#This plot will only label the significant complement genes. 
+ggplot(data = MicrogliaMASTDEAresults, mapping = aes(x = avg_log2FC, y = -log10(p_val_adj), colour = diffexp))+
+  geom_point() + theme_classic() + xlim(-2.5,2.6)+
+  geom_vline(xintercept=c(-0.26, 0.26), col="red") +geom_hline(yintercept=-log10(0.001), col="red") +
+  scale_color_manual(values=c("blue", "black", "red"))+
+  geom_label_repel(data = subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "DOWN"),
+                  label = subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "DOWN")$delabel, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 4, direction = "y", hjust = 0.5, 
+                  nudge_x = -2 -subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "DOWN")$avg_log2FC, nudge_y = 4) +
+  geom_label_repel(data = subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "UP"),
+                  label = subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "UP")$delabel, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 4, direction = "y", hjust = 0.5, 
+                  nudge_x = 1-subset(MicrogliaMASTDEAresults, MicrogliaMASTDEAresults$diffexp == "UP")$avg_log2FC, nudge_y = 2)+
+  theme(axis.title = element_text(size = 20), axis.text = element_text(size=16), legend.position = "none", plot.title = element_text(hjust = 0.5, size = 24)) + 
+labs(title = "DEA of old vs young microglia", x = "log2FC", y = "-log10(padj)")
+
+#This is for labelling the top 25 up and down regulated genes. 
+MicrogliaMASTDEAresults$stat <- MicrogliaMASTDEAresults$avg_log2FC*(-log10(MicrogliaMASTDEAresults$p_val_adj)) #First I generate a stat value that is a combination of both the significance of the gene and its log fold change. 
+top_genes <- MicrogliaMASTDEAresults %>%
+  arrange(desc(stat)) %>%  # Sort stat by descending for upregulated genes
+  filter(diffexp!= "NO") %>% 
+  slice(1:25)             # Select top 25
+
+bottom_genes <- MicrogliaMASTDEAresults %>%
+  arrange(stat) %>%  # Sort stat by ascending for downregulated genes
+  filter(diffexp!= "NO") %>% 
+  slice(1:25)       #Select the top 25
+
+ggplot(data = MicrogliaMASTDEAresults, mapping = aes(x = avg_log2FC, y = -log10(p_val_adj), colour = diffexp))+
+  geom_point() + theme_classic() + xlim(-2.5,2.6)+
+  geom_vline(xintercept=c(-0.26, 0.26), col="red") +geom_hline(yintercept=-log10(0.001), col="red") +
+  scale_color_manual(values=c("blue", "black", "red"))+
+  geom_label_repel(data = bottom_genes,
+                  label = bottom_genes$geneid, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 3, min.segment.length = 0) +
+  geom_label_repel(data = top_genes,
+                  label = top_genes$geneid, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 3, min.segment.length = 0)+
+  theme(axis.title = element_text(size = 20), axis.text = element_text(size=16), legend.position = "none", plot.title = element_text(hjust = 0.5, size = 24)) + 
+  labs(title = "DEA of old vs young microglia", x = "log2FC", y = "-log10(padj)")
+  
+
