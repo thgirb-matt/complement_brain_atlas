@@ -2,11 +2,11 @@ library(readr)
 
 data <- read_csv("filepath")
 
-comp.gene <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB", "CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9","C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "CALR", "CD93", "C1QBP", "C3AR1", "C5AR1", "C5AR2", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2") #For Matt
+comp.gene <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB", "CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9","C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "CALR", "CD93", "C1QBP", "C3AR1", "C5AR1", "C5AR2", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2") #For Matt
 
 library(tidyverse)
-comp.comp <- comp.gene[1:25]
-comp.rec.reg <- comp.gene[26:63]
+comp.comp <- comp.gene[1:26]
+comp.rec.reg <- comp.gene[27:64]
 data$celltype <- factor(data$celltype)
 data$gene <- factor(data$gene, levels = comp.gene)
 
