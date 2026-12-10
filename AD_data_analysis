@@ -1,0 +1,895 @@
+##This script is for analysis of the mixed NDC/AD data
+
+#For tougher troubleshooting, use options(error=recover) to be able to look through the stages of the code as it runs. 
+#options(error=NULL) will reset this. 
+
+# Basic Visuals -----------------------------------------------------------
+#Start by loading in the libraries I need for all analyses. 
+library(tidyverse)
+library(patchwork)
+library(Seurat)
+library(scCustomize)
+library(readxl)
+library(viridis)
+library(ggrepel)
+library(SeuratObject)
+library(scDiffCom)
+library(CellChat)
+library(circlize)
+library(ComplexHeatmap)
+library(liana)
+
+#The annotated AD object was loaded in to the name allcells, PrepSCTFindMarkers was run to allow for DEA. 
+
+allcells <- PrepSCTFindMarkers(allcells)
+
+#Add a metadata column the contains cell type and disease status data
+allcells$celltype_status <- paste0(allcells$celltype, " ", allcells$Status)
+
+#If i want to look at the differences between AD and control, setting the Idents is needed. 
+Idents(allcells) <- allcells$celltype_status
+
+#I reorder the factor levels to be in alphabetical order and paired AD vs control. This is to remain consistent throughout and allow easy comparison.
+Idents(allcells) <- fct_relevel(Idents(allcells), c("Astrocyte AD","Astrocyte Control",
+                                                    "Endothelial AD","Endothelial Control",
+                                                    "Excitatory Neuron AD","Excitatory Neuron Control",
+                                                    "Fibroblast AD","Fibroblast Control",
+                                                    "Inhibitory Neuron AD", "Inhibitory Neuron Control",
+                                                    "Microglia AD", "Microglia Control",
+                                                    "Oligodendrocyte AD","Oligodendrocyte Control",
+                                                    "OPC AD","OPC Control",
+                                                    "Pericyte AD", "Pericyte Control"))
+
+#The basic visuals are those of the complement genes and the pathways below is all of the genes organised to allow the summary visuals.
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B","MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3",  "CFB","CFD","C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9",  "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH","CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1","VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "C1QBP", "C3AR1", "C5AR1", "C5AR2","CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2",  "VSIG4",  "NRP1", "NRP2","NPTXR","NPTX1", "NPTX2")
+complement.comp <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B","MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB","CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9")
+complement.reg.rec <- c("C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU","SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2",  "C1QBP","C3AR1", "C5AR1", "C5AR2", "CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2")
+
+#Sometimes the axes of the figure plot dimplot look too far away from the UMAP, this can be fixed by editing the DimPlot_scCustom code. To do this call trace(DimPlot_scCustom, edit = T) and then play with the area values in the plot_layout object. 
+#In this case I used figure_layout <- c(area(t = 1, l = 2, b = 11, r = 11),area(t = 9, l = 2, b = 11, r = 3)) (the first brackets is for the normal plot, the second area function is for the axes, only adjust these until happy).
+#When done, call untrace(DimPlot_scCustom) and the function will return to default parameters. (Default is area(t = 10, l = 1, b = 12, r = 2) so ultimately, I just brought everything in by one. This will need to be done for feature plots too.  
+DimPlot_scCustom(allcells, figure_plot = T,label = T, raster = F, reduction = "umap.integrated", label.size = 6)+
+  xlab("UMAP1")+ylab("UMAP2")+
+  theme(axis.title = element_text(size=30,face = "bold"), axis.line = element_line(linewidth = 2, arrow = arrow(angle = 15,length = unit(0.5, "cm"), type = "closed"))) & NoLegend()
+
+#With so many levels set in the Ident when I separate by celltype and AD status the y axis becomes quite clustered. So instead I want to label with AD status and manually add the celltype after. First I define the labels to use and then I can add the scale_y_discrete when needed. 
+labs <- rep(c("AD", "NDC"), 9)
+
+#These plots are the general plots I use to visualise the data
+DotPlot_scCustom(allcells, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+ #[-9] to remove MBL2 as not present in data
+   ggtitle("Complement component expression in the NDC and AD frontal cortex") +
+   theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+         axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash")  + 
+  scale_y_discrete(labels = labs)+
+     labs(colour = "Average Expression", size = "Percent Expressed")+
+     guides(
+       colour = guide_colourbar(order = 1),
+       size = guide_legend(order = 2)
+     )
+
+DotPlot_scCustom(allcells, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  ggtitle("Complement regulator and receptor expression in the NDC and AD frontal cortex")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"),
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash") +
+  scale_y_discrete(labels = labs)+
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+#To visualise the metadata I have some code written here.
+metadata <- allcells@meta.data
+samples <- distinct(metadata, orig.ident, .keep_all = T)#I am only plotting data reflecting each donor, not each cell. 
+samples$Status <- factor(samples$Status, levels = c("Control", "AD"))
+
+ggplot(data=samples) + 
+  geom_histogram(mapping = aes(x= Age), colour = "#000000" , binwidth = 3)+
+  geom_density(mapping = aes(x=Age, y=after_stat(count*3)),color = "#DD0000", linewidth = 2) +
+  ggtitle("Age distribution")+ 
+  scale_x_continuous(name = "Age (years)",breaks = seq(50, 110, by = 10)) + scale_y_continuous(name = "Frequency", breaks = seq(0,16,2)) +
+  theme_classic() + theme(plot.title = element_text(size = 30, face = "bold", hjust = 0.5), 
+                          axis.text = element_text(size = 20),
+                          axis.title = element_text(size = 24, face = "bold"), 
+                          legend.text = element_text(size = 14), 
+                          legend.title = element_text(size = 18, face = "bold"))
+
+plot <- ggplot(data = samples) +
+  geom_bar(mapping = aes(x=Sex, fill = Sex)) + theme_classic() + 
+  scale_y_continuous(name = "Count", breaks = seq(0,60,5), limits = c(0,60))+
+  ggtitle("Sex Distribution") + theme(plot.title = element_text(size = 30, face ="bold",hjust = 0.5),
+                                      legend.position = "none",
+                                      axis.title.y = element_text(size = 24, face = "bold"),
+                                      axis.text.y = element_text(size = 20), 
+                                      axis.title.x =  element_blank(), 
+                                      axis.text.x = element_text(size=26))
+
+ggplot(data = samples) +
+  geom_bar(mapping = aes(x=Status, fill = Status)) + theme_classic() + 
+  scale_y_continuous(name = "Count", breaks = seq(0,60,5), limits = c(0,60))+
+  ggtitle("Sample Status") + theme(plot.title = element_text(size = 30, face ="bold",hjust = 0.5),
+                                      legend.position = "none",
+                                      axis.title.y = element_text(size = 24, face = "bold"),
+                                      axis.text.y = element_text(size = 20), 
+                                      axis.title.x =  element_blank(), 
+                                      axis.text.x = element_text(size=26))
+
+Healthy subsetting ------------------------------------------------------
+#This is the analysis of the healthy data used in the paper. 
+Idents(allcells) <- allcells$Status
+
+healthy <- subset(allcells, idents = "Control")
+
+Idents(healthy) <- healthy$celltype
+
+DotPlot_scCustom(healthy, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+
+  ggtitle("Complement component expression in the NDC frontal cortex") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash") +
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+DotPlot_scCustom(healthy, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  ggtitle("Complement regulator and receptor expression in the NDC frontal cortex")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash") +
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+#Do the same plots, split by sex
+Idents(healthy) <- paste0(healthy$celltype, " ", healthy$Sex)
+Idents(healthy) <- fct_relevel(Idents(healthy), c("Astrocyte F","Astrocyte M",
+                                                    "Endothelial F","Endothelial M",
+                                                    "Excitatory Neuron F","Excitatory Neuron M",
+                                                    "Fibroblast F","Fibroblast M",
+                                                    "Inhibitory Neuron F", "Inhibitory Neuron M",
+                                                    "Microglia F", "Microglia M",
+                                                    "Oligodendrocyte F","Oligodendrocyte M",
+                                                    "OPC F","OPC M",
+                                                    "Pericyte F", "Pericyte M"))
+
+labs <- rep(c("F", "M"), 9)
+
+DotPlot_scCustom(healthy, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+
+  ggtitle("Sex stratified complement component expression in the NDC frontal cortex") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash") +
+  scale_y_discrete(label = labs)+
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+DotPlot_scCustom(healthy, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  ggtitle("Sex stratified complement regulator and receptor expression in the NDC frontal cortex")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14),
+        plot.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash") +
+  scale_y_discrete(label = labs)+
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+#DEA on healthy males vs females from AD frontal cortex atlas.
+cell.list <- levels(healthy$celltype)
+res.list <- list()
+comp.res.list <- list()
+
+for (celltype in cell.list) {
+  
+  ident1 <- paste0(celltype, " M") #Ident1 is considered the test condition
+  ident2 <- paste0(celltype, " F") #Ident2 is considered the base level
+  
+  DEGs <- FindMarkers(healthy, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = ident1, ident.2 = ident2, recorrect_umi = F) #Including recorrect_umi = F as working with a subset of data
+  DEGs$celltype <- celltype
+  res.list[[celltype]] <- DEGs
+  comp.indices <- match(complement.genes, rownames(DEGs))
+  comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+  comp.res$celltype <-  celltype
+  comp.res.list[[celltype]] <- comp.res
+}
+
+all.res <- bind_rows(res.list)
+all.res$gene <- sub("\\..*", "", rownames(all.res))
+all.comp.df <- bind_rows(comp.res.list) %>% na.omit()
+all.comp.df$gene <- sub("\\..*", "", rownames(all.comp.df))
+all.sig.res <- all.res[all.res$p_val_adj<0.05, ]
+
+#Heatmap of data
+all.comp.df$gene <- factor(all.comp.df$gene, levels = complement.genes)
+all.comp.df$sigdiff <- "NO"
+all.comp.df$sigdiff[all.comp.df$avg_log2FC>0.136 & all.comp.df$p_val_adj<0.05] <- "UP" #This is only a 10% increase or decrease in expression threshold here. 
+all.comp.df$sigdiff[all.comp.df$avg_log2FC< -0.136 & all.comp.df$p_val_adj<0.05] <- "DOWN"
+all.comp.df$sigdiff <- as.factor(all.comp.df$sigdiff)
+all.comp.df$label <- case_when(all.comp.df$p_val_adj<0.05 & all.comp.df$p_val_adj>0.01 & all.comp.df$sigdiff!= "NO" ~ "*", 
+                               all.comp.df$p_val_adj<0.01 & all.comp.df$p_val_adj>0.001& all.comp.df$sigdiff!= "NO" ~ "**",
+                               all.comp.df$p_val_adj<0.001 & all.comp.df$p_val_adj>0.0001 & all.comp.df$sigdiff!= "NO"~ "***",
+                               all.comp.df$p_val_adj<0.0001& all.comp.df$sigdiff!= "NO" ~ "****")
+all.comp.df$label <- factor(all.comp.df$label)
+
+ggplot(data = all.comp.df[all.comp.df$gene %in% complement.comp,], 
+       mapping = aes(x = gene, y = celltype, fill = avg_log2FC))+
+  geom_tile() + 
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red")+
+  ggtitle("Heatmap of differentitially expressed complement components by sex")+
+  geom_text(mapping = aes(label = label))+
+  theme_classic() +
+  labs(fill = "Average\nlog2FC")+
+  theme(axis.text.x = element_text(angle = 90, 
+                                   face = "bold", 
+                                   size = 12, 
+                                   hjust = 1, 
+                                   colour = "black", 
+                                   vjust = 0.5),
+        axis.text.y = element_text(face = "bold",
+                                   size = 12,
+                                   colour = "black"),
+        axis.title = element_blank(),
+        legend.title = element_text(face = "bold", hjust = 0.5, size = 12),
+        legend.key.size = unit(1, "cm"),
+        plot.title = element_text(face = "bold", size = 16))
+
+ggplot(data = all.comp.df[all.comp.df$gene %in% complement.reg.rec,], 
+       mapping = aes(x = gene, y = celltype, fill = avg_log2FC))+
+  geom_tile() + 
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red")+
+  geom_text(mapping = aes(label = label))+
+  ggtitle("Heatmap of differentitially expressed complement regulators and receptors by sex")+
+  theme_classic() +
+  labs(fill = "Average\nlog2FC")+
+  theme(axis.text.x = element_text(angle = 90, 
+                                   face = "bold", 
+                                   size = 12, 
+                                   hjust = 1, 
+                                   colour = "black", 
+                                   vjust = 0.5),
+        axis.text.y = element_text(face = "bold",
+                                   size = 12,
+                                   colour = "black"),
+        axis.title = element_blank(),
+        legend.title = element_text(face = "bold", hjust = 0.5, size = 12),
+        legend.key.size = unit(1, "cm"),
+        plot.title = element_text(face = "bold", size = 16))
+
+#Same thing but for ageing
+metadata <- healthy@meta.data
+metadata$age_range <- cut(metadata$Age, breaks = c(50,60,70,80,90, Inf), labels = c("Age 50-59","Age 60-69", "Age 70-79", "Age 80-89", "Age 90+"), right = FALSE)
+healthy@meta.data <- metadata
+
+Idents(healthy) <- healthy$age_range
+DotPlot_scCustom(healthy, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 15, scale.by = "size")+
+  ggtitle("Age stratified complement component expression in the NDC frontal cortex") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash") +
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+DotPlot_scCustom(healthy, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12, scale.by = "size")+
+  ggtitle("Age stratified complement regulator and receptor expression in the NDC frontal cortex")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+        legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14),
+        plot.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash") +
+  labs(colour = "Average Expression", size = "Percent Expressed")+
+  guides(
+    colour = guide_colourbar(order = 1),
+    size = guide_legend(order = 2)
+  )
+
+# Closer look at cell specific age effects -------------------------------------------------------------
+
+#Now I want to split the data into age ranges. This makes the data discrete and categorical, not continous which makes visuals consistent and analysis easier. 
+metadata <- allcells@meta.data
+metadata$age_range <- cut(metadata$Age, breaks = c(50,60,70,80,90, Inf), labels = c("Age 50-59","Age 60-69", "Age 70-79", "Age 80-89", "Age 90+"), right = FALSE)
+allcells@meta.data <- metadata
+
+#Microglia age effects
+microglia <- subset(allcells, idents = "Microglia") 
+Idents(microglia) <- paste(microglia$age_range, "", microglia$Status)
+Idents(microglia) <- fct_relevel(Idents(microglia),c("Age 50-59  AD", "Age 60-69  AD", "Age 70-79  AD", "Age 80-89  AD", "Age 90+  AD", "Age 50-59  Control", "Age 60-69  Control", "Age 70-79  Control", "Age 80-89  Control", "Age 90+  Control"))
+
+#Visualise the data
+DotPlot_scCustom(microglia, features = complement.comp[-9], remove_axis_titles = T, dot.scale = 13)+
+  ggtitle("Complement component expression in microglia stratified by age and AD status")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+                legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 8.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 15.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 18.5, linewidth = 0.2, linetype = "longdash")+
+  geom_hline(yintercept = 5.5, linetype = "longdash", linewidth = 0.2)+
+  scale_y_discrete(labels = labs)  
+
+DotPlot_scCustom(microglia, features = complement.reg.rec, remove_axis_titles = T, dot.scale = 12)+
+  ggtitle("Complement receptor and regulator expression in microglia stratified by age and AD status")+
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold", size = 12),
+        axis.text.y = element_text(face = "bold", size = 12),
+                legend.key.size = unit(1,"cm"), 
+        legend.title = element_text(size = 14)) + 
+  geom_vline(xintercept = 16.5, linewidth = 0.2, linetype = "longdash") +
+  geom_vline(xintercept = 21.5, linewidth = 0.5) +
+  geom_vline(xintercept = 33.5, linewidth = 0.2, linetype = "longdash")+
+  scale_y_discrete(labels = labs) + 
+  geom_hline(yintercept = 5.5, linetype = "longdash", linewidth = 0.2)+
+
+#DEA across AD status within youngest age group. 
+DEGs <- FindMarkers(microglia, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = "Age 50-59  AD", ident.2 = "Age 50-59  Control", recorrect_umi = F)
+
+DEGs$celltype <- "Microglia"
+comp.indices <- match(complement.genes, rownames(DEGs))
+comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+comp.res$gene <- sub("\\..*", "", rownames(comp.res))
+
+#Volcano plot of results 
+DEGs$diffexp <- "NO"
+DEGs$diffexp[DEGs$avg_log2FC > 1 & DEGs$p_val_adj < 0.001] <- "UP"
+DEGs$diffexp[DEGs$avg_log2FC < -1 & DEGs$p_val_adj < 0.001] <- "DOWN"
+DEGs$gene <- rownames(DEGs)
+comp.res$diffexp <- "NO"
+comp.res$diffexp[comp.res$avg_log2FC > 1 & comp.res$p_val_adj < 0.001] <- "UP"
+comp.res$diffexp[comp.res$avg_log2FC < -1 & comp.res$p_val_adj < 0.001] <- "DOWN"
+
+#Volcano plot
+ggplot(data = DEGs, mapping = aes(x = avg_log2FC, y = -log10(p_val_adj), colour = diffexp))+
+  geom_point() + theme_classic() + labs(title = "Differentially expressed genes in microglia from people aged 50-59 with AD")+
+  geom_vline(xintercept=c(-1, 1), col="red") +geom_hline(yintercept=-log10(0.001), col="red") +
+  scale_color_manual(values=c("blue", "black", "red"))+
+  scale_x_continuous(breaks = (seq(-6,6,1)))+
+   geom_label_repel(data = subset(comp.res, comp.res$diffexp == "UP"),
+                  label = subset(comp.res, comp.res$diffexp == "UP")$gene, 
+                  max.overlaps = Inf, colour = "black",
+                  force = 4, min.segment.length = 0)+
+  geom_label_repel(data = subset(comp.res, comp.res$diffexp == "DOWN"),
+                   label = subset(comp.res, comp.res$diffexp == "DOWN")$gene, 
+                   max.overlaps = Inf, colour = "black",
+                   force = 4, min.segment.length = 0)+
+  theme(axis.title = element_text(size = 14, face = "bold"), axis.text = element_text(size=12), plot.title = element_text(size = 15, face = "bold"), legend.position = "none")
+
+# DEA Loop for AD Cell types --------------------------------------------------
+# Loop to generate DEA for all of my frontal cortex data
+Idents(allcells) <- allcells$celltype
+cell.list <- levels(Idents(allcells))
+Idents(allcells) <- allcells$celltype_status
+comp.res.list <- list()
+res.list <- list()
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3",  "CFB","CFD","C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9",  "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH","CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1","VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "C1QBP", "C3AR1", "C5AR1", "C5AR2","CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2",  "VSIG4",  "NRP1", "NRP2","NPTXR","NPTX1", "NPTX2")
+
+for (celltype in cell.list) {
+  
+  ident1 <- paste0(celltype, " AD")
+  ident2 <- paste0(celltype, " Control")
+  
+  DEGs <- FindMarkers(allcells, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = ident1, ident.2 = ident2)
+  DEGs$celltype <- celltype
+  res.list[[celltype]] <- DEGs
+  comp.indices <- match(complement.genes, rownames(DEGs))
+  comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+  comp.res.list[[celltype]] <- comp.res
+}
+
+all.res <- bind_rows(res.list)
+all.res$gene <- sub("\\..*", "", rownames(all.res))
+all.comp.df <- bind_rows(comp.res.list) %>% na.omit()
+all.comp.df$gene <- sub("\\..*", "", rownames(all.comp.df))
+all.sig.res <- all.res[all.res$p_val_adj<0.05, ]
+write_excel_csv(all.sig.res, file = "/filepath/Results/AD_Data/AD_full_dea.csv")
+write_excel_csv(all.comp.df, file = "/filepath/Results/AD_Data/AD_comp_dea.csv") #This was used to generate heatmaps of DEGs. 
+
+#For Sex specific changes in AD see below. Change M and F as needed. 
+Idents(allcells) <- paste0(allcells$celltype_status, " ", allcells$Sex)
+
+for (celltype in cell.list) {
+  
+  ident1 <- paste0(celltype, " AD M")
+  ident2 <- paste0(celltype, " Control M")
+  
+  DEGs <- FindMarkers(allcells, assay = "SCT",slot = "data", test.use = "wilcox", min.pct = 0.001, ident.1 = ident1, ident.2 = ident2)
+  DEGs$celltype <- celltype
+  res.list[[celltype]] <- DEGs
+  comp.indices <- match(complement.genes, rownames(DEGs))
+  comp.res <- as.data.frame(DEGs[comp.indices,], row.names = complement.genes)
+  comp.res$celltype <-  celltype
+  comp.res.list[[celltype]] <- comp.res
+}
+
+all.res <- bind_rows(res.list)
+all.res$gene <- sub("\\..*", "", rownames(all.res))
+all.comp.df <- bind_rows(comp.res.list) %>% na.omit()
+all.comp.df$gene <- sub("\\..*", "", rownames(all.comp.df))
+all.sig.res <- all.res[all.res$p_val_adj<0.05, ]
+write_excel_csv(all.sig.res, file = "/filepath/Results/AD_Data/AD_M_full_dea.csv")
+write_excel_csv(all.comp.df, file = "/filepath/Results/AD_Data/AD_M_comp_dea.csv")
+
+
+#Heatmaps for DEGs
+
+all.comp.df$gene <- factor(all.comp.df$gene, levels = complement.genes)
+all.comp.df$sigdiff <- "NO"
+all.comp.df$sigdiff[all.comp.df$avg_log2FC>0.136 & all.comp.df$p_val_adj<0.05] <- "UP" #This is only a 10% increase or decrease in expression threshold here. 
+all.comp.df$sigdiff[all.comp.df$avg_log2FC< -0.136 & all.comp.df$p_val_adj<0.05] <- "DOWN"
+all.comp.df$sigdiff <- as.factor(all.comp.df$sigdiff)
+all.comp.df$label <- case_when(all.comp.df$p_val_adj<0.05 & all.comp.df$p_val_adj>0.01 & all.comp.df$sigdiff!= "NO" ~ "*", 
+                               all.comp.df$p_val_adj<0.01 & all.comp.df$p_val_adj>0.001& all.comp.df$sigdiff!= "NO" ~ "**",
+                               all.comp.df$p_val_adj<0.001 & all.comp.df$p_val_adj>0.0001 & all.comp.df$sigdiff!= "NO"~ "***",
+                               all.comp.df$p_val_adj<0.0001& all.comp.df$sigdiff!= "NO" ~ "****")
+all.comp.df$label <- factor(all.comp.df$label)
+
+ggplot(data = all.comp.df[all.comp.df$gene %in% complement.comp,], 
+       mapping = aes(x = gene, y = celltype, fill = avg_log2FC))+
+  geom_tile() + 
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red")+
+  ggtitle("Heatmap of differentitially expressed complement components in AD frontal cortex")+
+  geom_text(mapping = aes(label = label))+
+  theme_classic() +
+  labs(fill = "Average\nlog2FC")+
+  theme(axis.text.x = element_text(angle = 90, 
+                                   face = "bold", 
+                                   size = 12, 
+                                   hjust = 1, 
+                                   colour = "black", 
+                                   vjust = 0.5),
+        axis.text.y = element_text(face = "bold",
+                                   size = 12,
+                                   colour = "black"),
+        axis.title = element_blank(),
+        legend.title = element_text(face = "bold", hjust = 0.5, size = 12),
+        legend.key.size = unit(1, "cm"),
+        plot.title = element_text(face = "bold", size = 16))
+
+ggplot(data = all.comp.df[all.comp.df$gene %in% complement.reg.rec,], 
+       mapping = aes(x = gene, y = celltype, fill = avg_log2FC))+
+  geom_tile() + 
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red")+
+  geom_text(mapping = aes(label = label))+
+  ggtitle("Heatmap of differentitially expressed complement regulators and receptors in AD frontal cortex")+
+  theme_classic() +
+  labs(fill = "Average\nlog2FC")+
+  theme(axis.text.x = element_text(angle = 90, 
+                                   face = "bold", 
+                                   size = 12, 
+                                   hjust = 1, 
+                                   colour = "black", 
+                                   vjust = 0.5),
+        axis.text.y = element_text(face = "bold",
+                                   size = 12,
+                                   colour = "black"),
+        axis.title = element_blank(),
+        legend.title = element_text(face = "bold", hjust = 0.5, size = 12),
+        legend.key.size = unit(1, "cm"),
+        plot.title = element_text(face = "bold", size = 16))
+
+# CellChat CCI analysis --------------------------------------------------
+set.seed(12345) #For reproducibility
+
+Idents(allcells) <- allcells$Status
+healthy <- subset(allcells, idents = "Control")
+AD <- subset(allcells, idents = "AD")
+
+Idents(healthy) <- healthy$celltype
+Idents(AD) <- AD$celltype
+rm(allcells)
+gc()
+#Need to prep the Seurat Object for analysis. To compare between health and disease. I will need to initially create one cell chat object for each condition and then join them. Thus I need to subset the data into healthy and control and then work from there. 
+
+#First for healthy cells
+#Create the cellchat aobject from the data matrix. 
+cellchat <- createCellChat(object = healthy, group.by = "ident", assay = "SCT")
+cellchat@meta$samples <- factor(cellchat@meta$orig.ident)
+
+#Setting up the database
+cellchat@DB <- CellChatDB.human 
+
+#Pre-processing data for cell-cell comms analysis:
+cellchat <- subsetData(cellchat) # This step is necessary even if using the whole database
+future::plan("multisession", workers = 2) # do parallel
+options(future.globals.maxSize = 120000 * 1024^2)
+cellchat <- identifyOverExpressedGenes(cellchat)
+cellchat <- identifyOverExpressedInteractions(cellchat)
+
+#2949 highly variable ligand receptor pairs were identified. 
+
+#You can project the gene expression data to protein data which can help reduce drop out with shallow sequencing. 
+projected.cellchat <- smoothData(cellchat,adj = PPI.human) #To analyse this data extra arguments have to be added in computeCommunProb. I will do this later. 
+
+#Can run this on the raw or projected data, raw is normal but projected can be good for low seq depth. If using projected you add raw.use = F to arguments. Playing around with computeAveExpr reveals that a truncated mean with a trim of 0.05 might captures more complement interactions. Also want to account for the fact that some celltypes are over represented in the data (lots of oligos, fewer microglia for example), we do this with population.size = T
+projected.cellchat <- computeCommunProb(projected.cellchat, type = "truncatedMean", trim = 0.05, population.size = T, raw.use = F) #This is using projected data with the same filters as would be used on unprojected data. 
+projected.cellchat <- filterCommunication(projected.cellchat, min.cells = 10)
+projected.cellchat <- computeCommunProbPathway(projected.cellchat)
+projected.cellchat.healthy <- aggregateNet(projected.cellchat)
+saveRDS(projected.cellchat.healthy, file = "/filepath/processed_objects/AD_samples/projected.cellchat.healthy.Rds")
+
+#Now for AD cells
+#Create the cellchat aobject from the data matrix. 
+cellchat <- createCellChat(object = AD, group.by = "ident", assay = "SCT")
+cellchat@meta$samples <- factor(cellchat@meta$orig.ident)
+
+#Setting up the database
+CellChatDB <- CellChatDB.human 
+cellchat@DB <- CellChatDB
+
+
+#Pre-processing data for cell-cell comms analysis:
+cellchat <- subsetData(cellchat) # This step is necessary even if using the whole database
+future::plan("multisession", workers = 2) # do parallel
+options(future.globals.maxSize = 120000 * 1024^2)
+cellchat <- identifyOverExpressedGenes(cellchat)
+cellchat <- identifyOverExpressedInteractions(cellchat)
+
+
+#2914 highly variable ligand receptor pairs were identified.
+
+projected.cellchat <- smoothData(cellchat,adj = PPI.human) #To analyse this data extra arguments have to be added in computeCommunProb. I will do this later. 
+
+projected.cellchat <- computeCommunProb(projected.cellchat, type = "truncatedMean", trim = 0.05, population.size = T, raw.use = F) #This is using projected data. 
+projected.cellchat <- filterCommunication(projected.cellchat, min.cells = 10)
+projected.cellchat <- computeCommunProbPathway(projected.cellchat)
+projected.cellchat.AD <- aggregateNet(projected.cellchat)
+saveRDS(projected.cellchat.AD, file = "/filepath/processed_objects/AD_samples/projected.cellchat.AD.Rds")
+
+#Projected data will be used
+cellchat.healthy <- projected.cellchat.healthy
+cellchat.AD <- projected.cellchat.AD
+
+#I have now generated the objects to use for analysis. I want to search for all of the significant ligand receptor (LR) pairs in the object that complement genes are involved in. I can do this as follows. 
+LR_pairs <- (cellchat.AD@net$LRs)#This gives all the significant ligand receptor (LR) pairs in the object. 
+#Search all the LR_pairs for complement genes
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3",  "CFB","CFD","C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9",  "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH","CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1","VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "C1QBP", "C3AR1", "C5AR1", "C5AR2","CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2",  "VSIG4",  "NRP1", "NRP2","NPTXR","NPTX1", "NPTX2")
+
+match_results <- lapply(complement.genes, function(gene) {
+  matches <- LR_pairs[
+    vapply(LR_pairs, function(term) {
+      gene %in% unlist(strsplit(term, "_"))
+    }, logical(1))
+  ]
+  list(gene = gene, matched_terms = matches)
+})
+
+# Convert to tibble
+results_df <- tibble::tibble(
+  gene = sapply(match_results, `[[`, "gene"),
+  matched_terms = sapply(match_results, function(x) paste(x$matched_terms, collapse = "; "))
+)
+
+results_df <- results_df[results_df$matched_terms!="",] #These are all the complement genes with significant LR interactions in the object used to extract the LR_pairs. This can be done on any cellchat object. 
+
+#Now I want to know which pathways these interactions are assigned to. 
+matched_terms <- unlist(strsplit(results_df$matched_terms, ";\\s*"))
+matched_terms <- unique(matched_terms)  # remove duplicates
+
+filtered_pathways <- cellchat.AD@DB$interaction %>% 
+  filter(interaction_name %in% matched_terms) %>% 
+  select(interaction_name, pathway_name) #This gives us all the pathways that the significant interactions the complement system is involved in are associated with. These are the pathways to further analyse. 
+
+## Comparison of Cell-Cell interactions in AD by CellChat ----------------
+#To run differential analysis between health and disease I need to ensure netAnalaysis_computeCentrality has been run on both objects. 
+cellchat.healthy <- netAnalysis_computeCentrality(cellchat.healthy, slot.name = "netP")
+cellchat.AD <- netAnalysis_computeCentrality(cellchat.AD, slot.name = "netP")
+
+#Now combine the objects to compare between. 
+object.list <- list(NDC = cellchat.healthy, AD = cellchat.AD) #This makes healthy 1 and AD 2. 
+cellchat <- mergeCellChat(object.list, add.names = names(object.list))
+
+#To see the relative contribution of all LR pairs in a pathway run this
+contrib_plot <- function(pathway){
+  contrib1 <- netAnalysis_contribution(cellchat.healthy, signaling = pathway) + ggtitle(paste0("LR-pair contribution to ", pathway," signalling in NDC")) + theme(axis.text = element_text(face = "bold"),
+                                                                                                                                                                              plot.title = element_text(face = "bold"),
+                                                                                                                                                                              axis.title = element_text(face = "bold"))
+  contrib2 <- netAnalysis_contribution(cellchat.AD, signaling = pathway) + ggtitle(paste0("LR-pair contribution to ", pathway," signalling in AD"))+ theme(axis.text = element_text(face = "bold"),
+                                                                                                                                                                       plot.title = element_text(face = "bold"),
+                                                                                                                                                                       axis.title = element_text(face = "bold"))
+  
+  contrib1+contrib2
+}
+
+contrib_plot("COMPLEMENT")
+
+#Now signalling of each pathway in NDC and AD can be visualised. It does this by comparing information flow and interaction strength to identify pathways that turn off, decrease, turn on or increase in one condition compared to another. 
+gg1 <- rankNet(cellchat, mode = "comparison", measure = "weight", sources.use = NULL, targets.use = NULL, stacked = T, signaling = c("CD40", "COMPLEMENT", "VTN",  "ICAM", "CD23"))#These are the pathways with complement signalling. #edited the function to set the colour of the y axis labels (the pathways) to always be black. Otherwise they were coloured blue for some reason. 
+
+gg1 + ggtitle("Relative signalling of complement mediated pathways in NDC vs. AD frontal cortex")+
+      theme(axis.text.x = element_text(size = 12, hjust = 0.5),
+        axis.text.y = element_text(size = 12, face = "bold"),
+        axis.title.x = element_text(size = 14, face = "bold"),
+        plot.title = element_text(size = 14, face = "bold",hjust = 0.5),
+        legend.key.size = unit(1.5, "cm"), 
+        legend.text = element_text(size = 12))
+
+#I wanted to plot a heatmap that shows signalling between each cell type for each pathway. While I could plot this heatmap for healthy and AD data, the colour scaling was not the same across both data set, meaning even weaker signalling in NDC data looked more intense red in the AD data. This needed to be fixed, so the data was extracted from the objects, the signalling scores identified, and normalised across BOTH datasets. This was done as follows. 
+
+array_hc <- object.list[[1]]@netP$prob #This extracts a 3D array
+array_ad <- object.list[[2]]@netP$prob
+
+norm_list <- list()
+
+pathways <- c("CD23", "CD40", "COMPLEMENT", "ICAM", "VTN")
+
+for (pathway in pathways) {
+  # Extract sender–receiver matrices for this pathway
+  mat_health <- array_hc[, , pathway, drop = FALSE]
+  mat_AD <- array_ad[, , pathway, drop = FALSE]
+  
+  # Compute shared maximum for this pathway
+  shared_max <- max(mat_health, mat_AD, na.rm = TRUE)
+  
+  # Store
+  norm_list[[pathway]] <- list(
+    Health = mat_health[, , 1],
+    AD = mat_AD[, , 1], 
+    col_fun = colorRamp2(c(0, shared_max), c("white", "red"))
+  )
+}
+
+#A function to plot both heat maps side by side given a pathway of interest
+scaled_signalling_heatmaps <- function(pathway){
+    ht_health <- Heatmap(norm_list[[pathway]]$Health,
+                         name = "Communication prob.",
+                         col = norm_list[[pathway]]$col_fun,
+                        cluster_rows = FALSE,
+                         cluster_columns = FALSE,
+                        column_title = paste0(pathway, " signalling in the NDC frontal cortex"),
+                        column_title_gp = gpar(fontsize = 18, fontface = "bold"),
+                        rect_gp = gpar(col = "grey75", lwd = 0.3),
+                        row_names_gp = gpar(fontsize = 16),
+                        column_names_gp = gpar(fontsize = 16),
+                        show_heatmap_legend = F)
+
+    ht_AD <- Heatmap(norm_list[[pathway]]$AD,
+                     name = "Communication prob.",
+                     col = norm_list[[pathway]]$col_fun,
+                     cluster_rows = FALSE,
+                     cluster_columns = FALSE,
+                     column_title = paste0(pathway, " signalling in the AD frontal cortex"),
+                     column_title_gp = gpar(fontsize = 18, fontface = "bold"),
+                     rect_gp = gpar(col = "grey75", lwd = 0.3),
+                     row_names_gp = gpar(fontsize = 16),
+                     column_names_gp = gpar(fontsize = 16),
+                     show_heatmap_legend = F)
+
+    lgd <- Legend(col_fun = norm_list[[pathway]]$col_fun, title = "Communication \n prob.", legend_height = unit(7.5, "cm"), grid_width = unit(1.5, "cm"), title_gp = gpar(fontsize = 18, fontface = "bold"), labels_gp = gpar(fontsize = 16))
+
+    draw(ht_health + ht_AD,   ht_gap = unit(1, "cm"), padding = unit(c(10, 5, 10, 65), "mm"))
+
+    draw(lgd, x = unit(0.9375, "npc"), y = unit(0.55, "npc"))
+
+    decorate_heatmap_body("Communication prob.", {
+        grid.text(
+          "Sender cells",
+          x = unit(1.32, "npc"),
+          y = unit(0.5, "npc"),
+          rot = 90,
+          gp = gpar(fontsize = 16, fontface = "bold")
+          )
+        grid.text(
+        "Receiver cells",
+        x = unit(0, "npc"),
+        y = unit(-10, "lines"),
+        gp = gpar(fontsize = 16, fontface = "bold")
+      )
+    }
+  )
+}
+#This finally plots every in a non-overlapping manner. 
+
+scaled_signalling_heatmaps("COMPLEMENT") This outputs the heatmaps as seen in the paper. 
+
+# scDiffCom for CCC changes across conditions ------------------
+
+set.seed(12345) #For reproducibility
+options(future.globals.maxSize = 120000 * 1024^2)
+#scDiffCom runs differential CCC analysis with one function. 
+scdiffcom_object <- run_interaction_analysis(allcells, 
+                                             LRI_species = "human", #Running in human samples
+                                             seurat_celltype_id = "celltype", #column the celltypes are encoded
+                                             seurat_condition_id = list(
+                                               column_name = "Status", #column name of the conditions
+                                               cond1_name = "Control", #cond1 is the baseline
+                                               cond2_name = "AD" #cond2 is the 'test' condition
+                                             ),
+                                             seurat_assay = "SCT", #need to specify
+                                             seurat_slot = "data", #need to specify
+                                             log_scale = T, #Need to include as SCTransform log1p transforms the data
+                                             threshold_pct = 0.1, 
+                                             threshold_logfc = log2(1.2), #This will set any signalling with a 20% increase in AD as upregulated
+                                             threshold_quantile_score = 0.2, #This is the default, removing bottom 20% of scoring CCIs
+                                             iterations = 10000)
+
+#Manual visualisation of the data
+CCI_detected <- GetTableCCI(scdiffcom_object, type = "detected", simplified = TRUE)
+table(CCI_detected$REGULATION)
+
+#All CCIs
+topupCCI <- CCI_detected %>% arrange(desc(LOGFC)) %>% slice_head(n = 5)
+topdownCCI <- CCI_detected %>% arrange(LOGFC) %>% slice_head(n = 5)
+
+#complement specific CCIs
+complement.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3",  "CFB","CFD","C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9",  "C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH","CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1","VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "C1QBP", "C3AR1", "C5AR1", "C5AR2","CALR", "CD93", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2",  "VSIG4",  "NRP1", "NRP2","NPTXR","NPTX1", "NPTX2")
+
+match_results <- lapply(complement.genes, function(gene) {
+  matches <- CCI_detected$LRI[
+    vapply(CCI_detected$LRI, function(term) {
+      gene %in% unlist(strsplit(term, ":"))
+    }, logical(1))
+  ]
+  tibble(gene = gene, LRI = matches)
+})
+
+match_results_tbl <- bind_rows(match_results) %>% 
+  distinct() 
+
+comp_CCI <- CCI_detected[CCI_detected$LRI %in% match_results_tbl$LRI, ] #Extract LRI involving complement genes. 
+sigcomp_CCI <- comp_CCI[comp_CCI$LOGFC>log(1.2),]
+topupcompCCI <- comp_CCI %>% arrange(desc(LOGFC)) %>% slice_head(n = 5)
+topdowncompCCI <- comp_CCI %>% arrange(LOGFC) %>% slice_head(n = 5)
+
+#Microglia ligand CCIs
+micro_ligandCCIs <- CCI_detected %>% filter(str_starts(ER_CELLTYPES, "Microglia_"))
+topupmicroCCI <- micro_ligandCCIs %>% arrange(desc(LOGFC)) %>% slice_head(n = 5)
+topdownmicroCCI <- micro_ligandCCIs %>% arrange(LOGFC) %>% slice_head(n = 5)
+
+#Visualise complement CCIs
+ggplot(comp_CCI, aes(x = LOGFC, y = -log10(BH_P_VALUE_DE + 1E-3),
+    colour = REGULATION)
+) + geom_point() + 
+  scale_colour_manual(values = c("UP" = "red", "DOWN" = "blue", "FLAT" = "green", "NSC" = "grey")) + 
+  geom_vline(xintercept = c(log(1.2),-log(1.2)), linetype = c("dashed", "dashed"))+
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed")+
+  ggrepel::geom_text_repel(data = topupcompCCI, aes(label = CCI), min.segment.length = 0, nudge_y = 0.1)+
+  ggrepel::geom_text_repel(data = topdowncompCCI, aes(label = CCI), min.segment.length = 0, nudge_y = 0.1)+
+  xlab(  "log(FC)") + 
+  ylab(  "-log10(Adj. p-value)")+  
+  theme_minimal()+
+  theme(axis.title = element_text(size = 14), 
+        axis.text = element_text(size = 12))
+
+# Liana Analysis  -------------------------------------------------
+set.seed(12345) #For reproducibility
+
+#First run Liana per disease status
+Idents(allcells) <- allcells$Status
+healthy <- subset(allcells, idents = "Control")
+AD <- subset(allcells, idents = "AD")
+
+Idents(healthy) <- healthy$celltype
+Idents(AD) <- AD$celltype
+
+liana_test <- liana_wrap(healthy, expr_prop = 0.01)
+
+liana_healthy <- liana_test %>%
+  liana_aggregate()
+
+liana_test <- liana_wrap(AD,  expr_prop = 0.01)
+
+liana_AD <- liana_test %>%
+  liana_aggregate()
+
+
+saveRDS(liana_healthy, file = "/filepath/processed_objects/AD_samples/LianaObjects/liana_healthy.Rds")
+saveRDS(liana_AD, file = "/filepath/processed_objects/AD_samples/LianaObjects/liana_AD.Rds")
+
+#I can identify complement LR-pairs that fall into the top 20 for each cell type.  
+p1 <- liana_healthy %>%
+  liana_dotplot(source_groups = c("Microglia"),
+                ntop = 20) +
+  theme(axis.text.x = element_text(angle = 90, size = 12, vjust = 0.5, hjust = 1),
+        axis.text.y = element_text(size = 12)) +
+  ggtitle("Signaling in Health: \n Source")
+p2 <- liana_AD %>%
+  liana_dotplot(source_groups = c("Microglia"),
+                ntop = 20)+
+  theme(axis.text.x = element_text(angle = 90, size = 12, vjust = 0.5, hjust = 1),         axis.text.y = element_text(size = 12)) + 
+  ggtitle("Signaling in AD: \n Source")
+
+p1+p2 #From this plot I can see several complement genes in the top 20 LR interactions. I now want to assess if these LR pairs are differentially expressed in NDC vs AD. 
+
+#To do this, I will run Liana at the sample level, extract the sample level signalling data, plot it and run statistical tests on it. 
+Idents(allcells) <- allcells$celltype
+
+sce <- as.SingleCellExperiment(allcells, assay = "SCT")
+
+#Run Liana on a sample by sample basis
+frontal.sample.liana <- liana_bysample(sce = sce, 
+                               sample_col = "orig.ident",
+                               idents_col = "celltype", 
+                               resource = "Consensus",
+                               expr_prop = 0.05,
+                               min_cells = 5,
+                               assay = "SCT",
+                               aggregate_how = "both",
+                               inplace = F
+                               )
+
+#Turn the data from a list into a dataframe
+for (i in 1:97) {
+  frontal.sample.liana[[i]]$orig.ident <- names(frontal.sample.liana)[i]
+} 
+
+frontal.sample.liana <- bind_rows(frontal.sample.liana)
+
+samples <- distinct(allcells@meta.data, orig.ident, .keep_all = T)
+samples <- samples[c(2, 11:13)] #Only keep sample name (orig.ident), age, sex and disease status metadata. 
+
+frontal.sample.liana <- left_join(frontal.sample.liana, samples) #This dataframe now contains all signalling data from each sample in one place, with the needed metadata. 
+saveRDS(frontal.sample.liana, file = "/filepath/processed_objects/AD_samples/sample_liana_res.Rds")
+
+#Now using the sample level data I can plot the signalling from key complement LR-pairs and interacting cell types and run a wilcox test to assess if signalling is significantly elevated in NDC vs AD. 
+LR_plot_celltype <- function(ligand, receptor, source.cell, target.cell){
+LR_pair <- sample_liana_res %>% dplyr:: filter(ligand.complex == ligand, receptor.complex == receptor, source = source.cell, target = target.cell)
+
+ggplot(LR_pair, aes(x = Status, y = -log10(magnitude_rank), fill = Status)) +
+  geom_violin(trim = FALSE) +
+  geom_boxplot(width = 0.1, outlier.shape = NA) +
+  theme_minimal() +
+  labs(
+    title = paste0(LR_pair$ligand.complex, "-", LR_pair$receptor.complex, " magnitude_rank across condition from \n ", LR_pair$source, " to ", LR_pair$target, " cells"),
+    x = "Condition",
+    y = "-log(Magnitude Rank)"
+  )+
+   theme_bw()+
+  theme(plot.title = element_text(hjust = 0.5, size = 16), 
+        legend.position = "none")
+}
+
+LR_plot_celltype_facet("C3", "IFITM1", "Microglia", "Pericyte")
+
+LR_sigdiff_test <- function(ligand, receptor, source.cell, target.cell){
+  LR_pair <- sample_liana_res %>% dplyr:: filter(ligand.complex == ligand, receptor.complex == receptor)
+  stat.pair <- dplyr::filter(LR_pair, source == source.cell & target == target.cell)
+wilcox.test(magnitude_rank~Status, data = stat.pair, alternative = "two.sided") #Wilcoxon is non-parametric
+}
+
+LR_sigdiff_test("C3", "ITGAX", "Microglia", "Microglia")
+
+
+
