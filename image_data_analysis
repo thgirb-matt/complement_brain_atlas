@@ -1,0 +1,211 @@
+###This code was for analysis of the RNAscope data quantified in QuPath
+# RNAscope image analysis -----
+#Load packages
+library(tidyverse)
+library(readxl)
+library(readr)
+library(reshape2)
+library(lme4)
+library(lmerTest)
+library(emmeans)
+library(ggeffects)
+
+#Analysis of C3_Iba1 staining both batches  ----------------
+data1 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C3_Iba1_6E10_310826/Quantification/measures_2/merged.csv")
+
+data2 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C3_Iba1_6E10_250926/Quantification/measures_2/merged.csv")
+
+data <- rbind(data1,data2)
+data$unique_image <- paste0(data$sample_image, "_", data$batch)
+data$unique_sample <- paste0(data$sample, "_", data$batch)
+
+#Remove images and samples of poor quality. 
+data <- data[data$unique_image != "S1_1_A",]
+data <- data[data$unique_sample != "S3_A",]
+data <- data[data$unique_sample != "S3_B",]
+
+#Start by finding the proportion of microglia that are C3+ in each image. 
+prop_data <- data |> filter(Classification %in% c("Other: Immune cells", "Immune cells")) |> count(unique_image, unique_sample,braak,batch, Classification)
+prop_data <- pivot_wider(prop_data, names_from = Classification, values_from = n, values_fill = 0)
+prop_data <- prop_data |> mutate(prop_immune_pos = `Other: Immune cells`/(`Other: Immune cells`+`Immune cells`))
+
+ggplot(data = prop_data, mapping = aes(x = unique_image, y = prop_immune_pos, colour = braak)) + geom_boxplot()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+#Summarise the proportion data by summing all microglia and positive microglia across all six images within a sample and then finding the proportion. 
+sum_prop_data <- prop_data |> group_by(unique_sample, braak, batch) |> summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+sum_prop_data <- sum_prop_data |> mutate(prop_immune_pos = `Other: Immune cells`/(`Other: Immune cells`+`Immune cells`))
+
+#Plot the proportion data by Braak stage
+ggplot(data = sum_prop_data, mapping = aes(x = braak, y = prop_immune_pos, colour = braak)) + geom_boxplot()+ geom_jitter()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+#Is there a significant difference between the groups
+kruskal.test(prop_immune_pos ~ braak, data = sum_prop_data)
+pairwise.wilcox.test(
+  sum_prop_data$prop_immune_pos,
+  sum_prop_data$braak
+)
+
+#Same question but with a parametric test instead. 
+model <- lm(prop_immune_pos ~ braak, data = sum_prop_data)
+anova(model)
+emmeans(model, pairwise ~ braak, adjust = "tukey")
+
+
+# Within the C3+ microglia is there a difference in amount of C3 (number of spots or intensity)?
+summary_data_c3pos_micro <- data |> filter(Classification == "Other: Immune cells") |> group_by(unique_image, braak, unique_sample, batch) |> 
+  summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+
+#Normalise data to number of cells
+spot_sum <- data |> filter(Classification == "Other: Immune cells") |> 
+  group_by(unique_image, unique_sample, braak, batch) |> 
+  summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+
+#Combine the spot_sum data with prop_data so for each sample there is a value for total number of spots and positive microglia in each image. Then find the average number of spots per cell in each image. 
+spot_sum_cell_count <- left_join(spot_sum, prop_data)
+spot_sum_cell_count <-  spot_sum_cell_count |> mutate(spots_per_cell = `Subcellular: Channel 4: Num single spots`/`Other: Immune cells`)
+
+ggplot(spot_sum_cell_count, mapping = aes(x = unique_image, y = spots_per_cell, colour = braak )) + geom_boxplot()+geom_point()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+#Then find the mean of the average number of spots per cell in each image within each sample. 
+mean_spot_per_cell <- spot_sum_cell_count |> group_by(unique_sample, braak, batch) |> 
+  summarise(across(where(is.numeric), ~mean(.x, na.rm = T)))
+
+ggplot(mean_spot_per_cell, mapping = aes(x = braak, y = spots_per_cell, colour = braak )) + geom_boxplot()+geom_point()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+#Is there a different between Braak stages
+kruskal.test(spots_per_cell ~ braak, data = mean_spot_per_cell)
+model <- lm(spots_per_cell ~ braak, data = mean_spot_per_cell)
+anova(model)
+emmeans(model, pairwise ~ braak)
+
+#Just shy. 
+
+#Plot for distance to plaques (C3) ------
+sum(prop_data$`Other: Immune cells`)#In total 4968 C3+ microglia were detected.
+c3_pos_micro <- data[data$Classification == "Other: Immune cells" & !(is.na(data$Classification)),]
+c3_pos_micro <- c3_pos_micro[c3_pos_micro$braak != "1_2" & c3_pos_micro$`Subcellular: Channel 4: Num single spots`>0,]
+
+model <- lmer(`Subcellular: Channel 4: Num single spots`~`Distance to annotation with Negative µm`+(1|unique_sample), c3_pos_micro)
+summary(model)
+performance::r2(model)
+
+pred <- ggpredict(
+  model,
+  terms = "Distance to annotation with Negative µm"
+)
+
+ggplot(data = c3_pos_micro) +
+  geom_density_2d_filled(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), contour_var = "ndensity", alpha = 1)+ 
+  geom_density_2d(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), linewidth = 0.05, colour = "grey90", alpha = 0.75) +
+  geom_point(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), colour = "grey90")+ geom_ribbon(
+    data = pred,
+    aes(x = x, ymin = conf.low, ymax = conf.high), fill = "grey90", 
+    alpha = 0.3
+  ) +
+  geom_line(
+    data = pred,
+    aes(x = x, y = predicted), colour = "red",
+    linewidth = 1
+  )+
+  scale_x_continuous(breaks = seq(0,400,by = 50), expand = c(0,0), limits = c(0,300)) + 
+  scale_y_continuous(breaks = seq(0,17, by= 1), expand = c(0,0), limits = c(0,17.5))+ 
+  labs(x = "Distance to plaque (μm)", y = "Number of C3 spots", title = "Number of C3 spots by distance to nearest plaque") +
+  theme_classic()+ 
+  theme(axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16, face = "bold"))
+
+# Analysis of C1QA_Iba1 staining both batches (code is essentially the same only with C1QA not C3) -------
+data1 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C1QA_Iba1_6E10_030926/Quantification/measures_2/merged.csv")
+
+data2 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C1QA_Iba1_6E10_260926/Quantification/measures_2/merged.csv")
+
+data <- rbind(data1,data2)
+data$unique_image <- paste0(data$sample_image, "_", data$batch)
+data$unique_sample <- paste0(data$sample, "_", data$batch)
+
+#Start by finding the proportion of microglia that are C1QA+ in each image. 
+prop_data <- data |> filter(Classification %in% c("Other: Immune cells", "Immune cells")) |> count(unique_image, unique_sample,braak,batch, Classification)
+prop_data <- pivot_wider(prop_data, names_from = Classification, values_from = n, values_fill = 0)
+prop_data <- prop_data |> mutate(prop_immune_pos = `Other: Immune cells`/(`Other: Immune cells`+`Immune cells`))
+
+ggplot(data = prop_data, mapping = aes(x = unique_image, y = prop_immune_pos, colour = braak)) + geom_boxplot()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+sum_prop_data <- prop_data |> group_by(unique_sample, braak) |> summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+sum_prop_data <- sum_prop_data |> mutate(prop_immune_pos = `Other: Immune cells`/(`Other: Immune cells`+`Immune cells`))
+
+ggplot(data = sum_prop_data, mapping = aes(x = braak, y = prop_immune_pos, colour = braak)) + geom_boxplot()+ geom_jitter()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+#Is there a significant difference between the groups
+kruskal.test(prop_immune_pos ~ braak, data = sum_prop_data)
+pairwise.wilcox.test(
+  sum_prop_data$prop_immune_pos,
+  sum_prop_data$braak
+)
+
+#Same question but with a parametric test instead. 
+library(lme4)
+library(lmerTest)
+library(emmeans)
+model <- lm(prop_immune_pos ~ braak, data = sum_prop_data)
+anova(model)
+emmeans(model, pairwise ~ braak, adjust = "tukey")
+
+
+# Within the C1QA+ microglia is there a difference in amount of C1QA (number of spots or intensity)?
+summary_data_c1qpos_micro <- data |> filter(Classification == "Other: Immune cells") |> group_by(unique_image, braak, unique_sample, batch) |> 
+  summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+
+#Normalise data to number of cells
+spot_sum <- data |> filter(Classification == "Other: Immune cells") |> 
+  group_by(unique_image, unique_sample, braak, batch) |> 
+  summarise(across(where(is.numeric), ~sum(.x, na.rm = T)))
+
+spot_sum_cell_count <- left_join(spot_sum, prop_data)
+spot_sum_cell_count <-  spot_sum_cell_count |> mutate(spots_per_cell = `Subcellular: Channel 4: Num single spots`/`Other: Immune cells`)
+
+ggplot(spot_sum_cell_count, mapping = aes(x = unique_sample, y = spots_per_cell, colour = braak )) + geom_boxplot()+geom_point()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+mean_spot_per_cell <- spot_sum_cell_count |> group_by(unique_sample, braak, batch) |> 
+  summarise(across(where(is.numeric), ~mean(.x, na.rm = T)))
+
+ggplot(mean_spot_per_cell, mapping = aes(x = braak, y = spots_per_cell, colour = braak )) + geom_boxplot()+geom_point()+theme(axis.text.x = element_text(angle = 90, vjust = 0))
+
+kruskal.test(spots_per_cell ~ braak, data = mean_spot_per_cell)
+model <- lm(spots_per_cell ~ braak, data = mean_spot_per_cell)
+anova(model)
+emmeans(model, pairwise ~ braak)
+
+#Plot for distance to plaques (C1QA) ------
+sum(prop_data$`Other: Immune cells`)#In total 3562 C1QA+ microglia were detected.
+c1qa_pos_micro <- data[data$Classification == "Other: Immune cells" & !(is.na(data$Classification)),]
+c1qa_pos_micro <- c1qa_pos_micro[c1qa_pos_micro$braak != "1_2" & c1qa_pos_micro$`Subcellular: Channel 4: Num single spots`>0,]
+
+model <- lmer(`Subcellular: Channel 4: Num single spots`~`Distance to annotation with Negative µm`+(1|unique_sample), c1qa_pos_micro)
+summary(model)
+performance::r2(model)
+
+pred <- ggpredict(
+  model,
+  terms = "Distance to annotation with Negative µm"
+)
+
+ggplot(data = c1qa_pos_micro) + geom_density_2d_filled(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), contour_var = "ndensity", alpha = 1)+ 
+  geom_density_2d(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), linewidth = 0.05, colour = "grey90", alpha = 0.75) +
+  geom_point(mapping  = aes(x = `Distance to annotation with Negative µm`, y = `Subcellular: Channel 4: Num single spots`), colour = "grey90")+ geom_ribbon(
+    data = pred,
+    aes(x = x, ymin = conf.low, ymax = conf.high), fill = "grey90", 
+    alpha = 0.3
+  ) +
+  geom_line(
+    data = pred,
+    aes(x = x, y = predicted), colour = "red",
+    linewidth = 1
+  )+
+  scale_x_continuous(breaks = seq(0,400,by = 50), expand = c(0,0), limits = c(0,300)) + 
+  scale_y_continuous(breaks = seq(0,12, by= 1), expand = c(0,0), limits = c(0,12.5))+ 
+  labs(x = "Distance to plaque (μm)", y = "Number of C1QA spots", title = "Number of C1QA spots by distance to nearest plaque") +
+  theme_classic()+ 
+  theme(axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16, face = "bold")) ##This plot might be quite good.
