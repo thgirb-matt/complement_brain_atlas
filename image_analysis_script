@@ -1,0 +1,61 @@
+//This script was for the automated analysis of RNAscope images generated for my PhD. 
+
+import qupath.lib.objects.PathCellObject
+import qupath.lib.objects.PathDetectionObject
+
+//Define the type of image as fluorescence, not brightfield
+setImageType('FLUORESCENCE') 
+
+// Standardise channel names to make subsequent code simpler
+setChannelNames("Channel 1", "Channel 2", "Channel 3", "Channel 4")
+
+// Define whole image as ROI
+createFullImageAnnotation(true)
+
+// Detect cells, adjust paramters for each dataset but keep consistent within analysis of each dataset. 
+runPlugin('qupath.imagej.detect.cells.WatershedCellDetection',
+    '{"detectionImage":"Channel 1","requestedPixelSizeMicrons":1.0,"backgroundRadiusMicrons":10.0,"backgroundByReconstruction":true,"medianRadiusMicrons":0.0,"sigmaMicrons":1.5,"minAreaMicrons":10.0,"maxAreaMicrons":75.0,"threshold":40.0,"watershedPostProcess":true,"cellExpansionMicrons":3.0,"includeNuclei":true,"smoothBoundaries":true,"makeMeasurements":true}')
+
+// Create plaque annotations from pixel classifier
+createAnnotationsFromPixelClassifier("Plaque", 10.0, 0.0, "SPLIT")
+
+// Classify cells as microglia
+runObjectClassifier("Microglia")
+
+// Detect subcellular spots
+runPlugin('qupath.imagej.detect.cells.SubcellularDetection',
+    '{"detection[Channel 1]":-1.0,"detection[Channel 2]":-1.0,"detection[Channel 3]":-1.0,"detection[Channel 4]":75.0,"doSmoothing":false,"splitByIntensity":true,"splitByShape":false,"spotSizeMicrons":1.0,"minSpotSizeMicrons":0.5,"maxSpotSizeMicrons":2.0,"includeClusters":true}')
+
+// Reclassify microglia containing at least one detected spot as positive microglia
+import qupath.lib.objects.PathCellObject
+
+def hierarchy = getCurrentHierarchy()
+
+// Find cell objects classified as Immune cells (microglia)
+def cells = hierarchy.getDetectionObjects().findAll { cell ->
+    cell instanceof PathCellObject &&
+    cell.getPathClass() != null &&
+    cell.getPathClass().toString() == "Immune cells"
+}
+
+int reclassified = 0
+
+cells.each { cell ->
+
+    // Subcellular spots are child objects of the cell
+    def hasSpot = !cell.getChildObjects().isEmpty()
+    //If the cell has a child object, reclassify as "Other: Immune cells" (Positive microglia)
+    if (hasSpot) {
+        cell.setPathClass(getPathClass("Other: Immune cells"))
+        reclassified++
+    }
+}
+
+// Notify QuPath that classifications have changed
+hierarchy.fireHierarchyChangedEvent(this)
+
+
+// Calculate detection → plaque distances
+detectionToAnnotationDistances(true)
+
+saveDetectionMeasurements('/C:/filepath/measures')
