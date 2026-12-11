@@ -1,0 +1,1281 @@
+#This is all the code used in proteomic analysis, including reading in and pre-processing and cleaning the data. Normalisation, imputation, log transformation and analysis. 
+# Proteomics Analysis ---------- 
+#Load all packages in
+library(readxl)
+library(readr)
+library(reshape2)
+library(ggplot2)
+library(limma)
+library(pheatmap)
+library(preprocessCore)
+library(corrplot)
+set.seed(500)
+library(odbc)
+library(DBI)
+library(RPostgres)
+library(tidyverse)
+library(ggbiplot)
+library(Rtsne)
+library(rrcovNA)
+library(mice)
+library(ggrepel)
+library(fgsea)
+library(WGCNA)
+library(flashClust)
+library(enrichR)
+
+#Prepare all complement genes and colour wanted for plotting. 
+comp.genes <- c("C1QA", "C1QB", "C1QC", "C1R", "C1S", "C2", "C4A", "C4B", "MBL2", "MASP1", "MASP2","COLEC10", "COLEC11", "FCN1", "FCN2", "FCN3", "CFB", "CFD", "C3", "C5", "C6", "C7", "C8A", "C8B", "C8G", "C9","C4BPA", "C4BPB", "CD46", "CD55", "CD59", "CFH", "CFHR1", "CFHR2", "CFHR3", "CFHR4", "CFHR5", "CFI", "CFP", "CLU", "SERPING1", "VTN", "CSMD1", "CSMD2", "CSMD3", "SUSD4", "SRPX2", "CALR", "CD93", "C1QBP", "C3AR1", "C5AR1", "C5AR2", "CR1", "CR2", "ITGAM", "ITGAX", "ITGB2", "VSIG4", "NRP1", "NRP2", "NPTXR", "NPTX1", "NPTX2")
+braak.colours <- c(`1_2` = "#F8766D", `3_4` = "#00BA38", `5_6` ="#619CFF") #This means I can keep the colours used for all plots separated by group the same colours
+sex.colours <- c(`F` = "#648FFF", M = "#D55E00")
+region.colours <- c(HC = "orange", FC = "#009E73")
+type.colours <- c(SNZ = "purple", TBH = "pink")
+
+## Initial data processing ----
+#Load in DIA-NN file
+rawdata <- read_delim("~/filepath/report.pg_matrix.tsv", delim = "\t", escape_double = FALSE, trim_ws = TRUE)
+rawdata <- rawdata[!is.na(rawdata$Genes), ] #Remove any proteins that are not human or do not correspond to genes. 
+
+
+# Removing excessive filenaming
+colnames(rawdata) <- gsub(".*DRI_","",colnames(rawdata))
+colnames(rawdata) <- gsub("_2026.*","",colnames(rawdata))
+colnames(rawdata) <- gsub(".raw","",colnames(rawdata))
+
+#Breaking up file into relevant sections
+protein_metadata <- as.data.frame(rawdata[1:6]) #Extract metadata
+protein_metadata$Gene_clean <- gsub(";cRAP.*","",protein_metadata$Genes)
+protein_metadata$Gene_unique <- ave(
+  protein_metadata$Gene_clean,
+  protein_metadata$Gene_clean,
+  fun = function(x) {
+    ifelse(seq_along(x) == 1, x, paste0(x, "_iso", seq_along(x)))
+  }
+)
+
+lvl_data <- data.frame(rawdata[,-c(1:6)]) #Extract protein abundance data
+rownames(lvl_data) <- protein_metadata$Gene_unique
+
+#9 samples were found to be outliers: X186_1_8, X186_1_20, X186_1_37, X186_1_40, X186_1_45, X186_1_46, X186_1_71, X186_2_12, X186_2_71. The number of proteins detected in their samples were way lower. 
+
+outliers <- c("X186_1_8", "X186_1_20", "X186_1_37", "X186_1_40", "X186_1_45", "X186_1_46", "X186_1_71", "X186_2_12", "X186_2_71")
+
+#Remove outliers
+lvl_data <- lvl_data[,colnames(lvl_data) %in% outliers == F]
+
+#Save protein metadata (mapping of Uniprot IDs to gene symbols)
+write.csv(lvl_data, "filepath/datasets/non_normal_non_imputed_data.csv")
+write.csv(protein_metadata, "filepath/datasets/protein_mappings.csv")
+
+#Quick quality checks on data
+#Count the number of na proteins in each sample
+na_count <-sapply(lvl_data, function(y) sum(length(which(is.na(y)))))
+na.df <- as.data.frame(nrow(lvl_data) - na_count)
+colnames(na.df) <- "ProteinIDs"
+na.df$Sample <- rownames(na.df)
+
+#Plot the number of detected proteins in each sample
+ggplot(na.df,aes(x = Sample, y = ProteinIDs, fill = Sample))+
+  geom_col()+
+   ylab("Proteins per fraction")+
+  ggtitle("Number of proteins detected in each sample")+
+  xlab("Fraction name")+
+  theme_bw() + theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1), legend.position = "none")
+
+rownas <- as.data.frame(rowSums(is.na(lvl_data)))
+rownas$Protein.Group <- rownames(lvl_data)
+colnames(rownas)[1] <- "Na.Count"
+
+rownas$IDin <- (ncol(lvl_data) - rownas$Na.Count)
+
+#Plot of protein identification overlap, how many proteins were detected in multiple samples
+ggplot(rownas, aes(IDin))+
+        geom_bar(fill = "grey50")+
+        ylab("Number of proteins")+
+        xlab("Identified in number of samples")+
+        ggtitle("Protein identifications overlap")+
+        theme_bw()+
+        theme(axis.title = element_text(size = 14), 
+              axis.text = element_text(size = 12),
+              plot.title = element_text(size = 16, face = "bold"))
+
+
+#Plot the distribution of intensity values for each sample to show normal distribution. 
+x <- lvl_data |> mutate(ProteinID = rownames(lvl_data))
+me.data <- melt(x)
+
+rownas$Na.Count[match(me.data$ProteinID,rownas$Protein.Group)]>0
+
+me.data$missing <- rownas$Na.Count[match(me.data$ProteinID,rownas$Protein.Group)]>0
+me.data <- me.data[complete.cases(me.data),]
+me.data$value <- log(me.data$value,2)
+
+ggplot(me.data,aes(value,col = variable))+
+  geom_density(show.legend = F)+
+  #scale_color_manual(values = c('#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#46f0f0', '#f032e6', '#bcf60c', '#fabebe', '#008080', '#e6beff', '#9a6324', '#fffac8', '#800000', '#aaffc3', '#808000', '#ffd8b1', '#000075', '#808080', '#ffffff', '#000000'))+
+  xlab("Log2 Intensity")+
+  facet_wrap(vars(variable))+
+  ylab("Density")+
+  theme_bw()+
+  theme(axis.title = element_text(size = 14))
+
+#Normalise, impute and log transform the data. 
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+
+#Define the condition I want to normalise and impute within. This was either Braak_stage and type, region and type or Braak stage, region and type. 
+Condition <- paste0(sample_metadata$Braak_stage, "_",sample_metadata$Region, "_", sample_metadata$Type) #Set the condition to whatever set of variables I want at the time. 
+Condition <- factor(Condition)
+levels(Condition)
+
+# Normalise for each subset in the data
+norm.subgroup <- list()
+for(i in seq_along(levels(Condition))){
+  #Select samples belonging to condition i
+  cond.i.data <- lvl_data[,as.numeric(Condition) == i ]
+  #Normalise the samples
+  cond.i.norm <- normalizeMedianValues(cond.i.data)
+  #Store the result
+  norm.subgroup[[i]] <- cond.i.norm
+}
+
+#Stitch back the normalised data
+norm.data <- as.data.frame(do.call(cbind, norm.subgroup))
+#Reorder the columns back to how they are in lvl_data and the sample_metadata
+norm.data <- norm.data[, colnames(lvl_data)]
+
+### If I want a plot showing the data before and after normalisation I can do the following. 
+norm.plot <- norm.data |> mutate(protein = rownames(norm.data))
+me.norm.plot <- melt(norm.plot)
+me.data <- melt(mutate(lvl_data, protein = rownames(lvl_data)))
+me.norm.plot$norm <- "Normalised"
+me.data$norm <- "Not Normalised"
+comb.me.plot <- rbind(me.norm.plot, me.data)
+comb.me.plot$value <- log(comb.me.plot$value,2)
+
+ggplot(comb.me.plot,aes(value,variable, fill = norm))+
+  facet_grid(cols=vars(norm))+
+  scale_fill_manual(values = c('#4363d8', '#f58231', '#dcbeff', '#800000', '#000075', '#a9a9a9',  '#000000'))+
+  xlab("Log2 Intensity")+
+  ylab("")+
+  geom_boxplot()+
+  theme_bw()
+
+#Subset the data to only include proteins with at most 50% missing values
+zeroProp <- 0.5
+nSample=ncol(norm.data)
+
+missingProp <- rowMeans(is.na(norm.data))
+index = which(missingProp <= zeroProp)
+df_data<-norm.data[index,]
+
+#This leaves 6709 proteins to impute over. 
+
+#Impute within each subgroup
+imp.subgroup <- list()
+for(i in seq_along(levels(Condition))){
+  #Select samples belonging to condition i
+  cond.i.data <- df_data[,as.numeric(Condition) == i ]
+  #Normalise the samples
+  cond.i.imp <- impSeqRob(cond.i.data)$x
+  #Store the result
+  imp.subgroup[[i]] <- cond.i.imp
+}
+
+#Stitch back the imputed data
+imp.data <- as.data.frame(do.call(cbind, imp.subgroup))
+#Reorder the columns back to how they are in lvl_data and the sample_metadata
+imp.data <- imp.data[, colnames(lvl_data)]
+
+#Clean the imputation by making all negative values or NAs 1s
+imp.data[imp.data<0] <- 1
+imp.data[is.na(imp.data)] <- 1
+
+#Finally log transform the data
+log_data <- log(imp.data, 2)
+
+#Clean up the environment
+rm(cond.i.data, cond.i.imp, cond.i.norm, df_data, imp.subgroup, norm.subgroup, i, nSample, vect_zeroProp, zeroProp, index)
+gc()
+
+#Save the normalised and imputed data. 
+write.csv(log_data, file = filpath/datasets/imputed_datasets/braak_type.csv")
+
+# Simple Data Visualisation ----
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_type.csv")
+log_data <- column_to_rownames(log_data, var = "...1")
+#Load in metadata
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+
+#Make a long dataframe for easier plotting. 
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Plot to check that the distribution of log2 values does not differ by region, braak stage, sex or sample. 
+long_data %>%
+  filter(rowname %in% rownames(sample_metadata) & variable != "Age" & variable != "PMD") |> 
+  ggplot(aes(x = value, fill = Type)) + #Change fill and values in scale_fill_manual as appropriate. 
+  geom_density(alpha = 0.7) +
+  scale_fill_manual(values = type.colours)+
+  labs(title = "Log2 intensity distribution by sample type",
+       x = "Log2 intensity", y = "Density",
+       fill = "Type")+
+  theme_classic()+
+  theme(
+    plot.title = element_text(size = 18, face = "bold"),      
+    plot.subtitle = element_text(size = 16),                   
+    axis.title.x = element_text(size = 15),                    
+    axis.title.y = element_text(size = 15),                    
+    axis.text.x = element_text(size = 12, angle = 45, hjust = 1), 
+    axis.text.y = element_text(size = 12),                     
+    strip.text = element_text(size = 11)                    
+  )
+
+  #Simple plot of defined proteins in the data
+proteins <- c("C3", "C5", "CFH", "CFB", "C4BPA", "C9", "VTN", "SERPING1")
+ggplot(
+    long_data[long_data$variable %in% proteins  & long_data$Type =="SNZ" & long_data$value>0,],  #Adjust code as needed. e.g. replace SNZ with TBH fot TBH data, or Braak_stage and braak.colours with Region and region.colours. Check axis and title labels are appropriate too. 
+    aes(x = Braak_stage, y = value, fill = Braak_stage)
+  ) +
+  geom_violin(alpha = 1)+
+  scale_fill_manual(values = braak.colours)+
+  geom_jitter(
+    width = 0.1,
+    alpha = 0.5
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    size = 4
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "line",
+    aes(group = 1),
+    linewidth = 1
+  ) +
+  facet_wrap(~factor(variable, levels = comp.genes), ncol = 8, scales = "free_y")+
+  theme_classic() +
+  labs(
+    title = "Complement protein levels by braak stage",
+    subtitle = "SNZ tissue",
+    x = "Braak stage",
+    y = "Protein abundance"
+  )+
+  theme(legend.position = "none", 
+        axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16)
+        )
+
+## Missingness Checks ----
+full_data <- cbind(t(lvl_data), sample_metadata)
+
+sample_missingness <- full_data %>%
+  mutate(
+    sample_missingness = rowMeans(is.na(pick(1:8095)))
+  ) %>%
+  select(
+    SampleID,
+    Braak_stage,
+    Region,
+    sample_missingness
+  ) %>%
+  mutate(
+    sample_missingness_pct = sample_missingness * 100,
+    high_missingness = sample_missingness > 0.50
+  )
+
+sample_missingness %>%
+  arrange(desc(sample_missingness)) 
+
+missingness_summary <- sample_missingness %>%
+  group_by(Braak_stage, Region) %>%
+  summarise(
+    n_samples = n(),
+    mean_missingness_pct = mean(sample_missingness_pct),
+    median_missingness_pct = median(sample_missingness_pct),
+    n_over_50pct = sum(high_missingness),
+    pct_over_50pct = mean(high_missingness) * 100,
+    .groups = "drop"
+  )
+
+missingness_summary
+
+sample_missingness$Region <- factor(sample_missingness$Region, levels = c("HC", "FC"))
+
+ggplot(
+  sample_missingness,
+  aes(x = Braak_stage, y = sample_missingness_pct, fill = Region)
+) +
+  geom_boxplot(position = position_dodge(width = 0.8)) +
+  labs(
+    x = "Braak stage",
+    y = "Missing protein measurements (%)",
+    fill = "Region",
+    title = "Sample-level missingness before imputation"
+  ) +
+  scale_fill_manual(values = region.colours)+
+  theme_classic()
+
+#Statistical analysis of the data------------------------------------
+
+#This first analysis will be for whether there are changes in TBH and SNZ as a whole with Braak stage, not separating for brain region. 
+
+## Braak in bulk TBH and SNZ -----
+#Ensure all the variables in the metadata are factors if needed. 
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+sample_metadata <- sample_metadata |> mutate(Braak_stage = factor(Braak_stage, levels = c("1_2", "3_4", "5_6")),
+                                             Sex = factor(Sex, levels = c("F", "M")),
+                                             Type = factor(Type, levels = c("SNZ", "TBH")), 
+                                             Region = factor(Region, levels = c("HC", "FC")),
+                                             SampleID = factor(SampleID))
+
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_type.csv")
+log_data <- column_to_rownames(log_data, var = "...1")
+
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Identify the subset of samples I want. 
+tbh_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH",])
+snz_samples <- rownames(sample_metadata[sample_metadata$Type == "SNZ",])
+
+#Subset the log_data and metadata. Run the code below switching out the subset being analysed. 
+data <- log_data[,tbh_samples]
+meta <- sample_metadata[tbh_samples,]
+#Ensure names align.
+all(rownames(meta) == colnames(data))
+
+#Start building the limma model 
+
+design <- model.matrix(
+  ~ 0 + Braak_stage + Region + Age + Sex,
+  data = meta
+)
+
+corfit <- duplicateCorrelation(
+  data,
+  design = design,
+  block = meta$SampleID
+) #This accounts for the matched samples from the same donors. Takes a moment to run
+
+#Then fit the model
+fit <- lmFit(
+  data,
+  design = design,
+  block = meta$SampleID,
+  correlation = corfit$consensus
+)
+
+fit <- eBayes(fit)
+
+#Define the comparisons I want to make
+braak.contrasts <- makeContrasts(
+  `3_4_vs_1_2` = Braak_stage3_4 - Braak_stage1_2,
+  `5_6_vs_1_2` = Braak_stage5_6 - Braak_stage1_2,
+  `5_6_vs_3_4` = Braak_stage5_6 - Braak_stage3_4,
+  `AD_vs_control` = (Braak_stage3_4 + Braak_stage5_6)/2 - Braak_stage1_2,
+  levels = design
+)
+
+fit.contrasts <- contrasts.fit(fit, braak.contrasts) #Extract the data on the comparisons I care about
+fit.contrasts <- eBayes(fit.contrasts) #Run eBayes to get the stats on the data. 
+
+colnames(fit.contrasts$coefficients) #Gives the colnames of the coefficients so I can determine which are the columns of interest.
+
+braak_dap <- topTable(
+  fit.contrasts,
+  coef = 4,
+  sort.by = "P",
+  adjust.method = "fdr",
+  number = Inf
+)                       #This outputs a table of the contrasts I care about
+
+sig.data <- braak_dap[braak_dap$adj.P.Val<0.05,]
+indices <- which(rownames(sig.data) %in% comp.genes)
+rownames(sig.data)[indices]
+
+##Simple Volcano plot for the contrast selected
+change_colours <- c(`UP` = "red", `DOWN` = "blue", `SIGNIF` = "#229922", `NONE` = "grey", `FConly` = "black")
+
+braak_dap$label <- rownames(braak_dap)
+braak_dap$change <- case_when(braak_dap$logFC > 0.5 & braak_dap$adj.P.Val<0.05 ~ "UP",
+                              braak_dap$logFC < -0.5 & braak_dap$adj.P.Val<0.05 ~ "DOWN",
+                              0.5 > braak_dap$logFC & braak_dap$logFC > -0.5 & braak_dap$adj.P.Val<0.05 ~ "SIGNIF",
+                              braak_dap$logFC > 0.5 & braak_dap$adj.P.Val>0.05 | braak_dap$logFC < -0.5 & braak_dap$adj.P.Val>0.05 ~ "FConly",
+                              .default = "NONE")
+
+ggplot(data = braak_dap, mapping = aes(x = logFC, y = -log10(adj.P.Val), colour = change))+
+  geom_point()+
+  scale_colour_manual(values =change_colours)+
+  geom_label_repel(data = braak_dap[braak_dap$label %in% comp.genes & braak_dap$change != "NONE", ], aes(label = label),min.segment.length = 0, force = 2, seed = 10)+
+   geom_hline(yintercept = -log10(0.05), colour = "red", linetype = "dashed", linewidth = 0.5)+
+  geom_vline(xintercept = c(-0.5, 0.5), colour = "grey30", linetype = "dashed", linewidth = 0.5)+
+  annotate("text", x = -Inf, 
+           y = -log10(0.05), label = "FDR adj P=0.05", 
+           color = "red", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic")+
+  annotate("text", x = -0.5, 
+           y = Inf, label = "log2FC = -0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  annotate("text", x = 0.5, 
+           y = Inf, label = "log2FC =  0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  labs(x = expression(log[2]*"FC"), y = expression(-log[10]("adjusted Pvalue")), 
+       title = "Differential Protein Abundance in Human TBH", 
+       subtitle = "Braak stage 3-6 vs. Braak stage 1_2")+
+  theme_minimal()+
+  theme(legend.position = "none", 
+        axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16),
+        plot.subtitle = element_text(size = 12, face = "italic"))
+
+#Save the contrast stat table for future use.
+braak_dap$protein <- rownames(braak_dap)
+comp.braak.dap <- braak_dap[braak_dap$protein %in% comp.genes,]
+
+write.csv(braak_dap, file = "~/filepath/results/bulk_braak_analysis/bulk_tbh_3456_vs_12_dap.csv")
+write.csv(comp.braak.dap, file = "~/filepath/results/bulk_braak_analysis/bulk_tbh_3456_vs_12_dap_complement.csv")
+
+### Test for peak in expression in braak 3_4 tissue -----
+peak.contrast <- makeContrasts(
+  Braak_peak = -Braak_stage1_2 + 2*Braak_stage3_4 - Braak_stage5_6,
+  levels = design
+)
+
+fit.peak <- contrasts.fit(fit, peak.contrast) #Extract the data on the comparisons I care about
+fit.peak <- eBayes(fit.peak) #Run eBayes to get the stats on the data. 
+
+colnames(fit.peak$coefficients)
+
+peak.results <- topTable(
+  fit.peak,
+  number = Inf,
+  sort.by = "P"
+)
+peak.results$protein <- rownames(peak.results)
+comp.peak.results <- peak.results[peak.results$protein %in% comp.genes,]
+
+write.csv(comp.peak.results, file = "~/filepath/results/peak_trajectories_analysis/bulk_snz_braak_peaking_trajectories_complement.csv")
+
+#Write a simple function that plots a proteins trajectory over Braak stages and the p-value for whether there is evidence of a peak in expression in Braak stage 3_4 tissue. 
+plot.protein <- function(protein, region, type = NULL, pvalue = NULL){
+    braak.colours <- c(`1_2` = "#F8766D", `3_4` = "#00BA38", `5_6` ="#619CFF") #This means I can keep the colours used for all plots separated by group the same colours
+  sex.colours <- c(`F` = "#648FFF", M = "#D55E00")
+  region.colours <- c(HC = "orange", FC = "#009E73")
+  
+  if (is.null(type)) {
+    stop("No sample type given")
+  }
+  
+  if(region == "both"){plot_data <- long_data[long_data$variable == protein & long_data$value>0 & long_data$Type == type,]}
+  else{plot_data <- long_data[long_data$variable == protein & long_data$value>0 & long_data$Type == type & long_data$Region == region, ]}
+  
+  ggplot(
+    plot_data,
+    aes(x = Braak_stage, y = value, fill = Braak_stage)
+  ) +
+    geom_violin(alpha = 1)+
+    scale_fill_manual(values = braak.colours)+
+    geom_jitter(
+      width = 0.1,
+      alpha = 0.5
+    ) +
+    stat_summary(
+      fun = mean,
+      geom = "point",
+      size = 4
+    ) +
+    stat_summary(
+      fun = mean,
+      geom = "line",
+      aes(group = 1),
+      linewidth = 1
+    ) +
+    annotate(geom = "text" ,x = 1.5, y = max(plot_data$value, na.rm = T), label = if(is.null(pvalue)){" "} else {paste0("P = ", pvalue)}, size = 6)+
+    theme_classic() +
+    labs(
+      title = if_else(region == "both", paste0(protein," trajectory across Braak stage in bulk ",type), paste0(protein, " trajectory across Braak stage in ", region, " ", type)),
+      x = "Braak stage",
+      y = expression(log[2]*" protein abundance")
+    )+
+    theme(legend.position = "none", 
+          axis.title = element_text(size = 14),
+          axis.text = element_text(size = 12),
+          plot.title = element_text(size = 16)
+    )
+}
+
+plot.protein("CALR", "both", "TBH", "0.0219")
+
+## Analysis of changes in Braak stage within specific brain regions is essentially identical to the above, only duplicateCorrelation needs not be run. 
+## Braak in HC TBH and SNZ -----
+#Ensure all the variables in the metadata are factors if needed. 
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+sample_metadata <- sample_metadata |> mutate(Braak_stage = factor(Braak_stage, levels = c("1_2", "3_4", "5_6")),
+                                             Sex = factor(Sex, levels = c("F", "M")),
+                                             Type = factor(Type, levels = c("SNZ", "TBH")), 
+                                             Region = factor(Region, levels = c("HC", "FC")),
+                                             SampleID = factor(SampleID))
+
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_region_type.csv")
+log_data <- column_to_rownames(log_data, var = "...1")
+
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Identify the subset of samples I want. 
+hc_tbh_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH" & sample_metadata$Region == "HC",])
+hc_snz_samples <- rownames(sample_metadata[sample_metadata$Type == "SNZ" & sample_metadata$Region == "HC",])
+
+#Starting with SNZ, subset the log_data and metadata. Run the code below switching out the subset being analysed. 
+data <- log_data[,hc_tbh_samples]
+meta <- sample_metadata[hc_tbh_samples,]
+#Ensure names align.
+all(rownames(meta) == colnames(data))
+
+#Start building the limma model 
+
+design <- model.matrix(
+  ~ 0 + Braak_stage + Age + Sex, #No region in the formula as all samples are from the same region so not a covariate.
+  data = meta
+)
+
+#No longer a need for the duplicateCorrelation function as there are no longer paired data when subset within sample type and region. 
+
+#Then fit the model
+fit <- lmFit(
+  data,
+  design = design,
+)
+
+fit <- eBayes(fit)
+
+#Define the comparisons I want to make
+braak.contrasts <- makeContrasts(
+  `3_4_vs_1_2` = Braak_stage3_4 - Braak_stage1_2,
+  `5_6_vs_1_2` = Braak_stage5_6 - Braak_stage1_2,
+  `5_6_vs_3_4` = Braak_stage5_6 - Braak_stage3_4,
+  `AD_vs_control` = (Braak_stage3_4 + Braak_stage5_6)/2 - Braak_stage1_2,
+  levels = design
+)
+
+fit.contrasts <- contrasts.fit(fit, braak.contrasts) #Extract the data on the comparisons I care about
+fit.contrasts <- eBayes(fit.contrasts) #Run eBayes to get the stats on the data. 
+
+colnames(fit.contrasts$coefficients) #Gives the colnames of the coefficients so I can determine which are the columns of interest.
+
+braak_dap <- topTable(
+  fit.contrasts,
+  coef = 4,
+  sort.by = "P",
+  adjust.method = "fdr",
+  number = Inf
+)                       #This outputs a table of the contrasts I care about
+
+#Save tables
+braak_dap$protein <- rownames(braak_dap)
+comp.braak.dap <- braak_dap[braak_dap$protein %in% comp.genes,]
+
+write.csv(braak_dap, file = "~/filepath/results/hc_braak_analysis/hc_tbh_3456_vs_12_dap.csv")
+write.csv(comp.braak.dap, file = "~/filepath/results/hc_braak_analysis/hc_tbh_3456_vs_12_dap_complement.csv")
+
+### Peak in braak 3_4 HC test -----
+peak.contrast <- makeContrasts(
+  Braak_peak = -Braak_stage1_2 + 2*Braak_stage3_4 - Braak_stage5_6,
+  levels = design
+)
+
+fit.peak <- contrasts.fit(fit, peak.contrast) #Extract the data on the comparisons I care about
+fit.peak <- eBayes(fit.peak) #Run eBayes to get the stats on the data. 
+
+colnames(fit.peak$coefficients)
+
+peak.results <- topTable(
+  fit.peak,
+  number = Inf,
+  sort.by = "P"
+)
+peak.results$protein <- rownames(peak.results)
+comp.peak.results <- peak.results[peak.results$protein %in% comp.genes,]
+
+write.csv(comp.peak.results, file = "~/filepath/results/peak_trajectories_analysis/hc_snz_braak_peaking_trajectories_complement.csv")
+
+###Simple Volcano plot of the results
+braak_dap <- read_csv("filepath/results/hc_braak_analysis/hc_snz_34_vs_12_dap.csv")
+braak_dap  <- column_to_rownames(braak_dap , var = "...1")
+
+change_colours <- c(`UP` = "red", `DOWN` = "blue", `SIGNIF` = "#229922", `NONE` = "grey", `FConly` = "black")
+
+braak_dap$label <- rownames(braak_dap)
+braak_dap$change <- case_when(braak_dap$logFC > 0.5 & braak_dap$adj.P.Val<0.05 ~ "UP",
+                              braak_dap$logFC < -0.5 & braak_dap$adj.P.Val<0.05 ~ "DOWN",
+                              0.5 > braak_dap$logFC & braak_dap$logFC > -0.5 & braak_dap$adj.P.Val<0.05 ~ "SIGNIF",
+                              braak_dap$logFC > 0.5 & braak_dap$adj.P.Val>0.05 | braak_dap$logFC < -0.5 & braak_dap$adj.P.Val>0.05 ~ "FConly",
+                              .default = "NONE")
+
+
+#Ensure axes labels and titles are appropriate 
+ggplot(data = braak_dap, mapping = aes(x = logFC, y = -log10(adj.P.Val), colour = change))+
+  geom_point()+
+  scale_colour_manual(values =change_colours)+
+  geom_label_repel(data = as.data.frame(braak_dap[braak_dap$label %in% comp.genes & braak_dap$change != "NONE", ]), aes(label = label), min.segment.length = 0, force = 2, seed = 100, max.overlaps = Inf)+
+  geom_hline(yintercept = -log10(0.05), colour = "red", linetype = "dashed", linewidth = 0.5)+
+  geom_vline(xintercept = c(-0.5, 0.5), colour = "grey30", linetype = "dashed", linewidth = 0.5)+
+  annotate("text", x = -Inf, 
+           y = -log10(0.05), label = "FDR adj P=0.05", 
+           color = "red", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic")+
+  annotate("text", x = -0.5, 
+           y = Inf, label = "log2FC = -0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  annotate("text", x = 0.5, 
+           y = Inf, label = "log2FC =  0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  labs(x = expression(log[2]*"FC"), y = expression(-log[10]("adjusted Pvalue")), 
+       title = "Differential protein abundance in human hippocampal SNZ", 
+       subtitle = "Braak stage 3-4 vs. Braak stage 1_2")+
+  theme_minimal()+
+  theme(legend.position = "none", 
+        axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16),
+        plot.subtitle = element_text(size = 12, face = "italic"))
+
+#Run the above analyses on the FC subset. 
+
+## HC vs FC within braak stages and sample types ------------
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+sample_metadata <- sample_metadata |> mutate(Braak_stage = factor(Braak_stage, levels = c("1_2", "3_4", "5_6")),
+                                             Sex = factor(Sex, levels = c("F", "M")),
+                                             Type = factor(Type, levels = c("SNZ", "TBH")), 
+                                             Region = factor(Region, levels = c("HC", "FC")),
+                                             SampleID = factor(SampleID))
+
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_region_type.csv") # As the level of analysis is within region, braak stage and sample type
+log_data <- column_to_rownames(log_data, var = "...1")
+
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Identify the subset of samples I want. 
+tbh_b12_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH" & sample_metadata$Braak_stage == "1_2",])
+snz_b12samples <- rownames(sample_metadata[sample_metadata$Type == "SNZ" & sample_metadata$Braak_stage == "1_2",])
+tbh_b34_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH" & sample_metadata$Braak_stage == "3_4",])
+snz_b34samples <- rownames(sample_metadata[sample_metadata$Type == "SNZ" & sample_metadata$Braak_stage == "3_4",])
+tbh_b56_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH" & sample_metadata$Braak_stage == "5_6",])
+snz_b56samples <- rownames(sample_metadata[sample_metadata$Type == "SNZ" & sample_metadata$Braak_stage == "5_6",])
+
+#Starting with b12 tbh, subset the log_data and metadata. 
+data <- log_data[,snz_b56samples]
+meta <- sample_metadata[snz_b56samples,]
+#Ensure names align.
+all(rownames(meta) == colnames(data))
+
+
+#Start building the limma model 
+
+design <- model.matrix(
+  ~ 0 + Region + Age + Sex, #No braak_stage in the formula as all samples are from the same region so not a covariate.
+  data = meta
+)
+
+corfit <- duplicateCorrelation(
+  data,
+  design = design,
+  block = meta$SampleID
+) #This accounts for the matched samples from the same donors. Takes a moment to run
+
+#Then fit the model
+fit <- lmFit(
+  data,
+  design = design,
+  block = meta$SampleID,
+  correlation = corfit$consensus
+)
+
+fit <- eBayes(fit)
+
+#Define the comparisons I want to make
+region.contrast <- makeContrasts(
+  Region_diff = RegionHC-RegionFC, 
+  levels = design
+)
+
+fit.contrasts <- contrasts.fit(fit, region.contrast) #Extract the data on the comparisons I care about
+fit.contrasts <- eBayes(fit.contrasts) #Run eBayes to get the stats on the data. 
+
+colnames(fit.contrasts$coefficients) #Gives the colnames of the coefficients so I can determine which are the columns of interest.
+
+region_dap <- topTable(
+  fit.contrasts,
+  sort.by = "P",
+  adjust.method = "fdr",
+  number = Inf
+)                       #This outputs a table of the contrasts I care about
+
+#Save table if needed
+
+region_dap$protein <- rownames(region_dap)
+comp.region.dap <- region_dap[region_dap$protein %in% comp.genes,]
+
+write.csv(region_dap, file = "~/filepath/results/hc_fc_comparisons/snz_b5_6_dap.csv")
+write.csv(comp.region.dap, file = "~/filepath/results/hc_fc_comparisons/snz_b5_6_dap_complement.csv")
+
+###Simple Volcano plot of above results
+change_colours <- c(`UP` = "red", `DOWN` = "blue", `SIGNIF` = "#229922", `NONE` = "grey", `FConly` = "black")
+region_dap$label <- rownames(region_dap)
+region_dap$change <- case_when(region_dap$logFC > 0.5 & region_dap$adj.P.Val<0.05 ~ "UP",
+                               region_dap$logFC < -0.5 & region_dap$adj.P.Val<0.05 ~ "DOWN",
+                              0.5 > region_dap$logFC & region_dap$logFC > -0.5 & region_dap$adj.P.Val<0.05 ~ "SIGNIF",
+                              region_dap$logFC > 0.5 & region_dap$adj.P.Val>0.05 | region_dap$logFC < -0.5 & region_dap$adj.P.Val>0.05 ~ "FConly",
+                              .default = "NONE")
+
+ggplot(data = region_dap, mapping = aes(x = logFC, y = -log10(adj.P.Val), colour = change))+
+  geom_point()+
+  scale_colour_manual(values =change_colours)+
+  geom_label_repel(data = region_dap[region_dap$label %in% comp.genes & region_dap$change != "NONE", ], aes(label = label),min.segment.length = 0, force = 2, seed = 10)+
+  geom_hline(yintercept = -log10(0.05), colour = "red", linetype = "dashed", linewidth = 0.5)+
+  geom_vline(xintercept = c(-0.5, 0.5), colour = "grey30", linetype = "dashed", linewidth = 0.5)+
+  annotate("text", x = -Inf, 
+           y = -log10(0.05), label = "FDR adj P=0.05", 
+           color = "red", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic")+
+  annotate("text", x = -0.5, 
+           y = Inf, label = "log2FC = -0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  annotate("text", x = 0.5, 
+           y = Inf, label = "log2FC =  0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  labs(x = expression(log[2]*"FC"), y = expression(-log[10]("adjusted Pvalue")), 
+       title = "Differential protein abundance in human hippocampus vs frontal cortex", 
+       subtitle = "Braak stage 5_6 SNZ tissue")+
+  theme_minimal()+
+  theme(legend.position = "none", 
+        axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16),
+        plot.subtitle = element_text(size = 12, face = "italic"))
+
+## TBH vs SNZ abundance --------
+#Not separating by Region to begin. 
+#Ensure all the variables in the metadata are factors if needed. 
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+sample_metadata <- sample_metadata |> mutate(Braak_stage = factor(Braak_stage, levels = c("1_2", "3_4", "5_6")),
+                                             Sex = factor(Sex, levels = c("F", "M")),
+                                             Type = factor(Type, levels = c("SNZ", "TBH")), 
+                                             Region = factor(Region, levels = c("HC", "FC")),
+                                             SampleID = factor(SampleID))
+
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_region_type.csv")
+log_data <- column_to_rownames(log_data, var = "...1")
+
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Identify the subset of samples I want. 
+b12_samples <- rownames(sample_metadata[sample_metadata$Braak_stage == "1_2",])
+b34_samples <- rownames(sample_metadata[sample_metadata$Braak_stage == "3_4",])
+b56_samples <- rownames(sample_metadata[sample_metadata$Braak_stage == "5_6",])
+b3456_samples <- rownames(sample_metadata[sample_metadata$Braak_stage %in% c("3_4", "5_6"),])
+all_samples <- rownames(sample_metadata)
+fc_samples <- rownames(sample_metadata[sample_metadata$Region == "FC",])
+hc_samples <- rownames(sample_metadata[sample_metadata$Region == "HC",])
+hc_b12_samples <- intersect(hc_samples, b12_samples)
+hc_b34_samples <- intersect(hc_samples, b34_samples)
+hc_b56_samples <- intersect(hc_samples, b56_samples)
+hc_b3456_samples <- intersect(hc_samples, b3456_samples)
+fc_b12_samples <- intersect(fc_samples, b12_samples)
+fc_b34_samples <- intersect(fc_samples, b34_samples)
+fc_b56_samples <- intersect(fc_samples, b56_samples)
+fc_b3456_samples <- intersect(fc_samples, b3456_samples)
+
+
+#Subset the log_data and metadata. Run the code below switching out the subset being analysed. 
+data <- log_data[,hc_b3456_samples]
+meta <- sample_metadata[hc_b3456_samples,]
+#Ensure names align.
+all(rownames(meta) == colnames(data))
+
+
+#Start building the limma model 
+
+design <- model.matrix(
+  ~ 0 + Type + Age + Sex,
+  data = meta
+)
+
+corfit <- duplicateCorrelation(
+  data,
+  design = design,
+  block = meta$SampleID
+) #This accounts for the matched samples from the same donors. Takes a moment to run
+
+#Then fit the model
+fit <- lmFit(
+  data,
+  design = design,
+  block = meta$SampleID,
+  correlation = corfit$consensus
+)
+
+fit <- eBayes(fit)
+
+colnames(fit)
+
+type_contrasts <- makeContrasts( tbh_vs_snz = TypeTBH - TypeSNZ, levels = design)
+
+type_contrasts <- contrasts.fit(fit, type_contrasts)
+
+type_contrasts <- eBayes(type_contrasts)
+
+type_results <- topTable(type_contrasts, 
+                         sort.by = "P",
+                         adjust.method = "fdr",
+                         number = Inf)
+
+type_results$protein <- rownames(type_results)
+comp_type_results <- type_results[type_results$protein %in% comp.genes,]
+
+### Volcano plot of above results
+change_colours <- c(`UP` = "red", `DOWN` = "blue", `SIGNIF` = "#229922", `NONE` = "grey", `FConly` = "black")
+
+type_results$label <- rownames(type_results)
+type_results$change <- case_when(type_results$logFC > 0.5 & type_results$adj.P.Val<0.05 ~ "UP",
+                                 type_results$logFC < -0.5 & type_results$adj.P.Val<0.05 ~ "DOWN",
+                              0.5 > type_results$logFC & type_results$logFC > -0.5 & type_results$adj.P.Val<0.05 ~ "SIGNIF",
+                              type_results$logFC > 0.5 & type_results$adj.P.Val>0.05 | type_results$logFC < -0.5 & type_results$adj.P.Val>0.05 ~ "FConly",
+                              .default = "NONE")
+
+ggplot(data = type_results, mapping = aes(x = logFC, y = -log10(adj.P.Val), colour = change))+
+  geom_point()+
+  scale_colour_manual(values =change_colours)+
+  geom_label_repel(data = type_results[type_results$label %in% comp.genes & type_results$change != "NONE", ], aes(label = label),min.segment.length = 0, force = 2, seed = 10)+
+  geom_hline(yintercept = -log10(0.05), colour = "red", linetype = "dashed", linewidth = 0.5)+
+  geom_vline(xintercept = c(-0.5, 0.5), colour = "grey30", linetype = "dashed", linewidth = 0.5)+
+  annotate("text", x = -Inf, 
+           y = -log10(0.05), label = "FDR adj P=0.05", 
+           color = "red", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic")+
+  annotate("text", x = -0.5, 
+           y = Inf, label = "log2FC = -0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  annotate("text", x = 0.5, 
+           y = Inf, label = "log2FC =  0.5", 
+           color = "grey30", size = 4, hjust = "inward", vjust = -0.5, 
+           fontface = "italic", angle = 90)+
+  labs(x = expression(log[2]*"FC"), y = expression(-log[10]("adjusted Pvalue")), 
+       title = "Differential protein abundance in TBH compared to SNZ", 
+       subtitle = "Braak stage 3-6 hippocampal tissue")+
+  theme_minimal()+
+  theme(legend.position = "none", 
+        axis.title = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        plot.title = element_text(size = 16),
+        plot.subtitle = element_text(size = 12, face = "italic"))
+
+write.csv(type_results, "~/filepath/results/tbh_vs_snz/hc_b3456comparison.csv")
+
+## FGSEA analysis ----------
+data <- read_csv("filepath/results/bulk_braak_analysis/bulk_tbh_34_vs_12_dap.csv")
+data <- column_to_rownames(data, var = "...1")
+
+#Extract the protein and the t statistic
+pea <- data %>% dplyr::select(t, protein)
+pea <- pea[,c(2,1)]
+
+#Sort out some key proteins that cannot be processed due to _iso labelling
+pea[pea$protein == "APP_iso2",1] <- "APP"
+pea <- pea[pea$protein != "MAPT",]
+pea[pea$protein == "MAPT_iso3",1 ] <- "MAPT"
+pea <- pea[pea$protein != "MOG",]
+pea[pea$protein == "MOG_iso2",1 ] <- "MOG"
+#pea <- pea[pea$protein != "MAG",]
+#pea[pea$protein == "MAG_iso2", 1] <- "MAG"
+#pea <- pea[pea$protein != "MBP",]
+#pea[pea$protein == "MBP_iso2", 1] <- "MBP"
+pea[pea$protein == "SPP1_iso3",1] <- "SPP1"
+
+pea <- arrange(pea, desc(t)) #Need to sort into descending order
+ranks <- deframe(pea)
+all(diff(ranks)<=0)
+
+#Go Pathways
+pathways.go <- gmtPathways("~/filepath/pathways/c5.all.v2024.1.Hs.symbols.gmt")
+
+fgseaRes <- fgsea(pathways=pathways.go, stats = ranks)
+fgseaResTidy <- fgseaRes %>%
+  as_tibble() %>%
+  arrange(desc(NES))
+
+#Save results
+write_excel_csv(fgseaResTidy, file = "~/filepath/results/fgsea/bulk_tbh_34_vs_12_go_pathways.csv")
+
+##Plotting FGSEA Results --------------
+#Will plot the 3456 pathway results to show what is upregulated in AD. 
+
+data <- read_csv("filepath/results/fgsea/bulk_tbh_3456_vs_12_go_pathways.csv")
+
+data <- data[c(5,8,35,56,2,400,406,15261,15319,15364,15371,15400),] # For 3456 SNZ vs 1_2
+data <- data[c(19,20,48,84,415,100,264,7,586,163,303,781,15240,15390,15427),]#For 3456 TBH vs 1_2
+
+#Clean up pathway names
+data$pathway <- sub("^HP_", "", data$pathway)|>
+  gsub("^GO(BP|MF)_", "", x = _) |>
+  gsub("_", " ", x = _) |>
+  tolower()
+
+data$pathway <- paste0(
+  toupper(substr(data$pathway, 1, 1)),
+  substr(data$pathway, 2, nchar(data$pathway))
+)
+
+data$pathway <- factor(data$pathway, levels = data$pathway)
+
+ggplot(data, aes(y = NES, x = pathway))+
+geom_segment(
+  aes(y = 0, yend = NES, xend = reorder(pathway, -NES)),
+  linetype = "dashed",
+  colour = "grey60"
+) +
+  geom_point(aes(colour = padj), size = 8) +
+  geom_hline(yintercept = 0, colour = "black", linewidth = 0.5) +
+  scale_colour_gradient(
+    low = "red",
+    high = "blue",
+    name = "Adjusted p-value"
+  ) +
+  labs(
+    y = "Normalized Enrichment Score (NES)",
+    x = NULL,
+    title = "GO Term Enrichment Analysis",
+    subtitle = "TBH Braak 3-6 vs 1_2") +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 12, angle = 60, hjust = 1),
+    legend.position = "right",
+    plot.subtitle = element_text(face = "italic", size = 12),
+    plot.title = element_text(size = 16),
+    axis.title.y = element_text(size = 14)
+  )
+
+## WGCNA analysis on TBH ---------------------------------------
+#I want to try WGCNA on TBH and SNZ to see if any modules come out with complement proteins and changes with braak stage. I will run the analysis splitting by type but not region. 
+
+#Load the data in
+#Ensure all the variables in the metadata are factors if needed. 
+sample_metadata <- read_csv("filepath/datasets/metadata.csv")
+sample_metadata <- column_to_rownames(sample_metadata, var = "...1")
+sample_metadata <- sample_metadata |> mutate(Braak_stage = factor(Braak_stage, levels = c("1_2", "3_4", "5_6")),
+                                             Sex = factor(Sex, levels = c("F", "M")),
+                                             Type = factor(Type, levels = c("SNZ", "TBH")), 
+                                             Region = factor(Region, levels = c("HC", "FC")),
+                                             SampleID = factor(SampleID))
+
+log_data <- read_csv("filepath/datasets/imputed_datasets/braak_type.csv") #Braak type as I am not splitting by region here. 
+log_data <- column_to_rownames(log_data, var = "...1")
+
+long_data <- as.data.frame(t(log_data)) |> cbind(sample_metadata)
+long_data$rowname <- rownames(long_data)
+long_data <- melt(long_data)
+
+#Identify the subset of samples I want. 
+tbh_samples <- rownames(sample_metadata[sample_metadata$Type == "TBH",])
+
+tbh_data <- log_data[,tbh_samples]
+
+tbh_data <- as.data.frame(t(tbh_data)) #For WGCNA rows need to be samples and columns proteins
+tbh_meta <- sample_metadata[tbh_samples,]
+
+#Only run analysis on top 75% most variable proteins
+protein_variance <- apply(tbh_data, 2, var, na.rm = TRUE)
+variance_cutoff <- quantile(
+  protein_variance,
+  probs = 0.25,
+  na.rm = TRUE
+)
+
+tbh_data_var75 <- tbh_data[
+  ,
+  protein_variance >= variance_cutoff,
+  drop = FALSE
+]
+
+
+#Determine soft power threshold. 
+spt <- pickSoftThreshold(
+  tbh_data_var75,
+  powerVector = 1:20,
+  networkType = "signed hybrid",
+  corFnc = "bicor",
+  corOptions = list(
+    maxPOutliers = 0.05
+  )
+)
+
+ggplot(spt$fitIndices, aes(x = Power, y = SFT.R.sq))+ 
+  geom_point()+
+  geom_text(label = spt$fitIndices$Power, colour = "red")+
+  geom_hline(yintercept = 0.8, colour = "red")+
+  theme_classic()
+
+#Based on the plot output by the above code, 9/10 is the best for spot power. 
+adjacency <- adjacency(
+  tbh_data_var75,
+  power = 9,
+  type = "signed hybrid",
+  corFnc = "bicor",
+  corOptions = list(
+    maxPOutliers = 0.05
+  )
+)
+
+TOM <- TOMsimilarity(adjacency, TOMType = "signed")
+TOM.dissimilarity <- 1-TOM
+
+#Now cluster the data
+geneTree <- hclust(as.dist(TOM.dissimilarity), method = "average") 
+sizeGrWindow(12,9)
+plot(geneTree, xlab="", sub="", main = "Protein clustering on TOM-based dissimilarity", 
+     labels = FALSE, hang = 0.04)
+
+Modules <- cutreeDynamic(dendro = geneTree, distM = TOM.dissimilarity, deepSplit = 2, pamRespectsDendro = FALSE, minClusterSize = 30)
+table(Modules)
+ModuleColors <- labels2colors(Modules)
+
+plotDendroAndColors(geneTree, ModuleColors,"Module",
+                    dendroLabels = FALSE, hang = 0.03,
+                    addGuide = TRUE, guideHang = 0.05,
+                    main = "Gene dendrogram and module colors")
+
+MElist <- moduleEigengenes(tbh_data_var75, colors = ModuleColors) 
+MEs <- MElist$eigengenes 
+
+ME.dissimilarity = 1-cor(MElist$eigengenes, use="complete")#Find silimar Module Eigengenes to combine modules together
+
+METree = hclust(as.dist(ME.dissimilarity), method = "average") #Clustering eigengenes 
+par(mar = c(0,4,2,0)) #seting margin sizes
+par(cex = 0.6);#scaling the graphic
+plot(METree)
+abline(h=.25, col = "red")
+
+merge <- mergeCloseModules(tbh_data_var75, ModuleColors, cutHeight = .25) #Merge modules with 75% correlation
+
+mergedColors = merge$colors
+# Eigengenes of the new merged modules
+mergedMEs = merge$newMEs
+
+plotDendroAndColors(geneTree, cbind(ModuleColors, mergedColors), 
+                    c("Original Module", "Merged Module"),
+                    dendroLabels = FALSE, hang = 0.03,
+                    addGuide = TRUE, guideHang = 0.05,
+                    main = "Protein dendrogram and module colors for original and merged modules")
+
+module_assignment <- data.frame(
+  Protein = colnames(tbh_data_var75),
+  Module = mergedColors,
+  stringsAsFactors = FALSE
+)
+
+# Check the number of proteins in each final module
+table(module_assignment$Module)
+
+complement_modules <- module_assignment[
+  module_assignment$Protein %in% comp.genes, 
+]
+
+complement_counts <- complement_modules %>%
+  count(Module, name = "Complement_proteins") %>%
+  arrange(desc(Complement_proteins))
+
+complement_counts
+
+#Are any modules enriched for complement proteins
+all_proteins <- module_assignment$Protein
+complement_set <- unique(comp.genes)
+
+enrichment_results <- lapply(
+  unique(module_assignment$Module),
+  function(mod) {
+    
+    proteins_in_module <- module_assignment$Protein[
+      module_assignment$Module == mod
+    ]
+    
+    a <- sum(proteins_in_module %in% complement_set)
+    b <- length(proteins_in_module) - a
+    c <- sum(all_proteins %in% complement_set) - a
+    d <- length(all_proteins) - a - b - c
+    
+    test <- fisher.test(
+      matrix(c(a, b, c, d), nrow = 2),
+      alternative = "greater"
+    )
+    
+    data.frame(
+      Module = mod,
+      Complement_in_module = a,
+      Total_in_module = length(proteins_in_module),
+      P_value = test$p.value
+    )
+  }
+) %>%
+  bind_rows()
+
+enrichment_results$FDR <- p.adjust(
+  enrichment_results$P_value,
+  method = "BH"
+)
+
+enrichment_results #Only light cyan is statistically enriched based on Fisher's exact test. 
+
+ME_data <- cbind(
+  mergedMEs,
+  tbh_meta
+)
+
+#Does lightcyan show correlation with Braak_stage. 
+library(lmerTest)
+library(emmeans)
+
+model <- lmer(
+  MElightcyan ~ Braak_stage + Region + Sex + (1 | SampleID),
+  data = ME_data
+)
+
+anova(model)
+AIC(model)
+emmeans(model, pairwise~Braak_stage)
+
+ggplot(
+  ME_data,
+  aes(x = Braak_stage, y = MElightcyan, fill = Braak_stage)
+) +
+  geom_violin(alpha = 1)+
+  scale_fill_manual(values = braak.colours)+
+  geom_jitter(
+    width = 0.1,
+    alpha = 0.5
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    size = 4
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "line",
+    aes(group = 1),
+    linewidth = 1
+  )+
+  theme_classic() +
+  labs(
+    x = "Braak stage",
+    y = "Module eigengene",
+    title = "Lightcyan module expression across Braak stages"
+  )
+
+#Go enrichment on modules
+module_assignment <- data.frame(
+  Protein = colnames(tbh_data_var75),
+  Module = mergedColors
+)
+
+lightcyan_genes <- unique(
+  module_assignment$Gene[module_assignment$Module == "lightcyan"]
+)
+
+db_list <- listEnrichrDbs()
+dbs <- c(
+  "GO_Biological_Process_2026"
+)
+
+background_genes <- unique(module_assignment$Gene)
+
+lightcyan_enrichment <- enrichr(
+  genes = lightcyan_genes,
+  databases = dbs,
+  background = background_genes
+)
+
+lightcyan_BP <- lightcyan_enrichment$GO_Biological_Process_2026
+
+lightcyan_BP_top <- lightcyan_BP %>%
+  filter(!is.na(Adjusted.P.value)) %>%
+  arrange(Adjusted.P.value) %>%
+  slice_head(n = 15) %>%
+  mutate(
+    Term = gsub("\\s*\\(GO:[0-9]+\\)", "", Term),
+    Term = factor(Term, levels = rev(unique(Term))),
+    log10_adjP = -log10(Adjusted.P.value)
+  )
+
+ggplot(lightcyan_BP_top,
+       aes(x = log10_adjP, y = Term)) +
+  geom_col(fill = "lightcyan4") +
+  labs(
+    title = "Top enriched GO Biological Processes",
+    x = expression(-log[10]("Adjusted p-value")),
+    y = NULL
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.y = element_text(size = 9)
+  )
+
+  ### Hub genes
+kME <- signedKME(
+  tbh_data_var75,
+  mergedMEs,
+  corFnc = "bicor",
+  corOptions = list(maxPOutliers = 0.05)
+)
+
+# Intramodular connectivity
+connectivity <- intramodularConnectivity(
+  adjacency,
+  mergedColors
+)
+
+lightcyan_hubs <- data.frame(
+  Protein = colnames(tbh_data_var75),
+  Module = mergedColors,
+  kME = kME[, "kMElightcyan"],
+  kWithin = connectivity[, "kWithin"]
+) %>%
+  filter(Module == "lightcyan") %>%
+  arrange(desc(kME))
+
+ggplot(filter(lightcyan_hubs, kME>0.8),
+       aes(x = reorder(Protein, kME), y = kME)) +
+  geom_col(fill = "lightcyan4") +
+  coord_flip() +
+  geom_hline(yintercept = 0.8, linetype = "dashed") +
+  labs(
+    title = "Lightcyan module hub proteins",
+    x = "Protein",
+    y = "Module membership (kME)"
+  ) +
+  theme_classic()+
+  theme(axis.text = element_text(size = 12),
+        axis.title = element_text(size = 14),
+        plot.title = element_text(size = 16))
