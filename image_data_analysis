@@ -11,9 +11,9 @@ library(emmeans)
 library(ggeffects)
 
 #Analysis of C3_Iba1 staining both batches  ----------------
-data1 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C3_Iba1_6E10_310826/Quantification/measures_2/merged.csv")
+data1 <- read_csv("filepath/measures/merged.csv")
 
-data2 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C3_Iba1_6E10_250926/Quantification/measures_2/merged.csv")
+data2 <- read_csv("filepath/measures/merged.csv")
 
 data <- rbind(data1,data2)
 data$unique_image <- paste0(data$sample_image, "_", data$batch)
@@ -116,9 +116,9 @@ ggplot(data = c3_pos_micro) +
         plot.title = element_text(size = 16, face = "bold"))
 
 # Analysis of C1QA_Iba1 staining both batches (code is essentially the same only with C1QA not C3) -------
-data1 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C1QA_Iba1_6E10_030926/Quantification/measures_2/merged.csv")
+data1 <- read_csv("filepath/measures/merged.csv")
 
-data2 <- read_csv("PhD/Experimental Data/Human Brain Work/RNAscope/Batch RNAscope/C1QA_Iba1_6E10_260926/Quantification/measures_2/merged.csv")
+data2 <- read_csv("filepath/measures/merged.csv")
 
 data <- rbind(data1,data2)
 data$unique_image <- paste0(data$sample_image, "_", data$batch)
