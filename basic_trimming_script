@@ -17,7 +17,7 @@ cd /filepath/dir_with_files_to_trim
 
 #Load modules
 module purge
-module load trimgalore/0.6.4
+module load trimgalore/0.6.6
 module load FastQC/0.12.1
 
 for sample in $(cat sample_names.txt)
